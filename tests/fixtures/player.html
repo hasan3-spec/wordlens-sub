@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>WordLens Sub Test Player</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        background: #020617;
+        color: #f8fafc;
+        height: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-family: sans-serif;
+      }
+      .player-shell {
+        position: relative;
+        width: min(100vw, 960px);
+        height: min(65vh, 540px);
+        background: #0f172a;
+        border: 1px solid #334155;
+        border-radius: 12px;
+        overflow: hidden;
+      }
+      video {
+        width: 100%;
+        height: 100%;
+        display: block;
+        background: radial-gradient(circle at center, #1e293b, #020617);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="player-shell" id="player-shell">
+      <video id="test-video" controls muted></video>
+    </div>
+    <script>
+      // Lightweight mock playback state for deterministic headless E2E testing
+      const video = document.getElementById("test-video");
+      let fakePaused = false;
+      let fakeTime = 2.0;
+
+      Object.defineProperty(video, "paused", {
+        get() {
+          return fakePaused;
+        },
+        configurable: true,
+      });
+      Object.defineProperty(video, "currentTime", {
+        get() {
+          return fakeTime;
+        },
+        set(val) {
+          fakeTime = Number(val);
+        },
+        configurable: true,
+      });
+      video.pause = () => {
+        fakePaused = true;
+        video.dispatchEvent(new Event("pause"));
+      };
+      video.play = () => {
+        fakePaused = false;
+        video.dispatchEvent(new Event("play"));
+        return Promise.resolve();
+      };
+    </script>
+    <script src="../../dist/harness/harness.js"></script>
+  </body>
+</html>

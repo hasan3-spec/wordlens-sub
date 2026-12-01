@@ -1,0 +1,135 @@
+import { onSettingsChanged } from "../shared/storage";
+import type {
+  RuntimeMessage,
+  RuntimeResponse,
+  SavedWord,
+  UserSettings,
+  WordLookupRequest,
+  WordLookupResponse,
+} from "../shared/types";
+import { DEFAULT_SETTINGS } from "../shared/types";
+import type { SiteAdapter } from "./adapters/adapter";
+import { GenericVideoAdapter } from "./adapters/generic";
+import { NetflixAdapter } from "./adapters/netflix";
+import { YouTubeAdapter } from "./adapters/youtube";
+import { SubtitleOverlay } from "./ui/overlay";
+
+async function sendRuntimeMessage<T>(message: RuntimeMessage): Promise<T> {
+  const response = (await chrome.runtime.sendMessage(
+    message,
+  )) as RuntimeResponse<T>;
+  if (!response || !response.ok) {
+    throw new Error(response?.error ?? "Arka plan servisiyle iletişim kurulamadı.");
+  }
+  return response.data;
+}
+
+function selectAdapter(url: URL): SiteAdapter {
+  const adapters: SiteAdapter[] = [
+    new YouTubeAdapter(),
+    new NetflixAdapter(),
+    new GenericVideoAdapter(),
+  ];
+  return adapters.find((a) => a.matches(url)) ?? adapters[adapters.length - 1];
+}
+
+class WordLensContentApp {
+  private adapter: SiteAdapter | null = null;
+  private overlay: SubtitleOverlay | null = null;
+  private stopSubObserver: (() => void) | null = null;
+  private stopSettingsListener: (() => void) | null = null;
+  private settings: UserSettings = { ...DEFAULT_SETTINGS };
+  private lastUrl = window.location.href;
+
+  async init(): Promise<void> {
+    try {
+      this.settings = await sendRuntimeMessage<UserSettings>({
+        type: "GET_SETTINGS",
+      });
+    } catch {
+      this.settings = { ...DEFAULT_SETTINGS };
+    }
+
+    this.stopSettingsListener = onSettingsChanged((next) => {
+      this.settings = next;
+      this.overlay?.updateSettings(next);
+      this.adapter?.setNativeSubtitlesHidden(next.enabled);
+    });
+
+    this.attachForCurrentPage();
+    this.watchSpaNavigation();
+  }
+
+  private attachForCurrentPage(): void {
+    this.detach();
+
+    const adapter = selectAdapter(new URL(window.location.href));
+    if (adapter.name === "generic" && !adapter.getVideoElement()) {
+      // Wait for dynamically inserted video elements on generic sites
+      return;
+    }
+
+    this.adapter = adapter;
+    this.overlay = new SubtitleOverlay(this.settings, {
+      getVideo: () => adapter.getVideoElement(),
+      getMountTarget: () => adapter.getOverlayMountTarget(),
+      lookupWord: (req: WordLookupRequest) =>
+        sendRuntimeMessage<WordLookupResponse>({
+          type: "LOOKUP_WORD",
+          payload: req,
+        }),
+      saveWord: async (payload: Omit<SavedWord, "id" | "savedAt">) => {
+        await sendRuntimeMessage<SavedWord>({
+          type: "SAVE_WORD",
+          payload,
+        });
+      },
+      onToggleAutoPause: (nextValue: boolean) => {
+        sendRuntimeMessage({
+          type: "UPDATE_SETTINGS",
+          payload: { autoPause: nextValue },
+        }).catch(() => {});
+      },
+      onLoadSubtitleFile: adapter.loadExternalSubtitleFile
+        ? (content: string) => adapter.loadExternalSubtitleFile!(content)
+        : undefined,
+    });
+
+    this.overlay.updateSettings(this.settings);
+    adapter.setNativeSubtitlesHidden(this.settings.enabled);
+    this.stopSubObserver = adapter.onSubtitleChange((cue) => {
+      this.overlay?.renderCue(cue);
+    });
+  }
+
+  private detach(): void {
+    this.stopSubObserver?.();
+    this.stopSubObserver = null;
+    this.overlay?.destroy();
+    this.overlay = null;
+    this.adapter = null;
+  }
+
+  private watchSpaNavigation(): void {
+    // Handles YouTube/Netflix client-side navigation and late-loaded <video> tags
+    setInterval(() => {
+      const currentUrl = window.location.href;
+      if (currentUrl !== this.lastUrl) {
+        this.lastUrl = currentUrl;
+        this.attachForCurrentPage();
+        return;
+      }
+      if (!this.overlay && document.querySelector("video")) {
+        this.attachForCurrentPage();
+      }
+    }, 1500);
+  }
+
+  destroy(): void {
+    this.detach();
+    this.stopSettingsListener?.();
+  }
+}
+
+const app = new WordLensContentApp();
+app.init().catch(() => {});

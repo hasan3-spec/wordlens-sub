@@ -1,0 +1,131 @@
+import { describe, expect, it, vi } from "vitest";
+import {
+  buildContextualPrompt,
+  parseAIResponseJson,
+} from "../../src/background/ai/prompt";
+import {
+  GeminiProvider,
+  MockAIProvider,
+} from "../../src/background/ai/providers";
+
+describe("prompt & JSON parser", () => {
+  it("builds indexed prompt including previous sentence when given", () => {
+    const prompt = buildContextualPrompt({
+      word: "put",
+      wordIndex: 2,
+      sentence: "I can't put up with this.",
+      prevSentence: "He yelled again.",
+    });
+    expect(prompt).toContain("Önceki replik: He yelled again.");
+    expect(prompt).toContain("[2]put [3]up [4]with");
+    expect(prompt).toContain('Seçili kelime: "put" (indeks: 2)');
+  });
+
+  it("parses fenced JSON and clamps invalid indices safely", () => {
+    const raw = `\`\`\`json
+    {
+      "matchedExpression": "put up with",
+      "matchedWordIndices": [2, 3, 4, 99, -1],
+      "partOfSpeech": "phrasal verb",
+      "contextualMeaningTr": "tahammül etmek",
+      "level": "b2"
+    }
+    \`\`\``;
+    const parsed = parseAIResponseJson(raw, "put", 2, 5);
+    expect(parsed.matchedExpression).toBe("put up with");
+    expect(parsed.matchedWordIndices).toEqual([2, 3, 4]);
+    expect(parsed.contextualMeaningTr).toBe("tahammül etmek");
+    expect(parsed.level).toBe("B2");
+  });
+});
+
+describe("MockAIProvider", () => {
+  it("detects multi-word phrasal verbs regardless of which word is hovered", async () => {
+    const provider = new MockAIProvider(0);
+    const res = await provider.lookupWord({
+      word: "up",
+      wordIndex: 3,
+      sentence: "I can't put up with this nonsense.",
+    });
+    expect(res.matchedExpression).toBe("put up with");
+    expect(res.matchedWordIndices).toEqual([2, 3, 4]);
+    expect(res.partOfSpeech).toBe("phrasal verb");
+  });
+
+  it("returns contextual meaning for single words", async () => {
+    const provider = new MockAIProvider(0);
+    const res = await provider.lookupWord({
+      word: "reluctant",
+      wordIndex: 2,
+      sentence: "She was reluctant to leave.",
+    });
+    expect(res.matchedExpression).toBe("reluctant");
+    expect(res.contextualMeaningTr).toContain("isteksiz");
+  });
+});
+
+describe("GeminiProvider", () => {
+  it("sends structured request and parses valid response", async () => {
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        candidates: [
+          {
+            content: {
+              parts: [
+                {
+                  text: JSON.stringify({
+                    matchedExpression: "figure out",
+                    matchedWordIndices: [2, 3],
+                    partOfSpeech: "phrasal verb",
+                    contextualMeaningTr: "çözmek, anlamak",
+                    level: "B1",
+                  }),
+                },
+              ],
+            },
+          },
+        ],
+      }),
+    });
+
+    const provider = new GeminiProvider({
+      apiKey: "test-key",
+      model: "gemini-2.5-flash",
+      fetchImpl: mockFetch as unknown as typeof fetch,
+    });
+
+    const res = await provider.lookupWord({
+      word: "figure",
+      wordIndex: 2,
+      sentence: "We will figure out the mystery.",
+    });
+
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(res.matchedExpression).toBe("figure out");
+    expect(res.matchedWordIndices).toEqual([2, 3]);
+    expect(res.contextualMeaningTr).toBe("çözmek, anlamak");
+  });
+
+  it("surfaces clear Turkish error for invalid API key (403)", async () => {
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 403,
+      text: async () => "API key invalid",
+    });
+
+    const provider = new GeminiProvider({
+      apiKey: "bad-key",
+      fetchImpl: mockFetch as unknown as typeof fetch,
+    });
+
+    await expect(
+      provider.lookupWord({
+        word: "truth",
+        wordIndex: 0,
+        sentence: "Truth hurts.",
+      }),
+    ).rejects.toThrow(/geçersiz/i);
+  });
+});

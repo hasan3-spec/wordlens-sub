@@ -1,0 +1,288 @@
+import type {
+  CefrLevel,
+  WordLookupRequest,
+  WordLookupResponse,
+} from "../../shared/types";
+import { tokenizeSubtitle } from "../../content/ui/tokenizer";
+import {
+  buildContextualPrompt,
+  parseAIResponseJson,
+  SYSTEM_INSTRUCTION,
+} from "./prompt";
+
+export interface AIProvider {
+  readonly name: string;
+  lookupWord(req: WordLookupRequest): Promise<WordLookupResponse>;
+  testConnection(): Promise<{ ok: boolean; message: string }>;
+}
+
+export interface GeminiProviderOptions {
+  apiKey: string;
+  model?: string;
+  timeoutMs?: number;
+  fetchImpl?: typeof fetch;
+}
+
+export class GeminiProvider implements AIProvider {
+  readonly name = "gemini";
+  private readonly apiKey: string;
+  private readonly model: string;
+  private readonly timeoutMs: number;
+  private readonly fetchImpl: typeof fetch;
+
+  constructor(options: GeminiProviderOptions) {
+    this.apiKey = options.apiKey.trim();
+    this.model = options.model?.trim() || "gemini-2.5-flash";
+    this.timeoutMs = options.timeoutMs ?? 8000;
+    this.fetchImpl = options.fetchImpl ?? fetch;
+  }
+
+  async lookupWord(req: WordLookupRequest): Promise<WordLookupResponse> {
+    if (!this.apiKey) {
+      throw new Error(
+        "Gemini API anahtarı girilmemiş. Eklenti ayarlarından API anahtarınızı ekleyin veya Demo Modunu açın.",
+      );
+    }
+
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(this.model)}:generateContent?key=${encodeURIComponent(this.apiKey)}`;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+
+    try {
+      const response = await this.fetchImpl(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
+        body: JSON.stringify({
+          system_instruction: {
+            parts: [{ text: SYSTEM_INSTRUCTION }],
+          },
+          contents: [
+            {
+              role: "user",
+              parts: [{ text: buildContextualPrompt(req) }],
+            },
+          ],
+          generationConfig: {
+            temperature: 0.1,
+            maxOutputTokens: 220,
+            responseMimeType: "application/json",
+          },
+        }),
+      });
+
+      if (!response.ok) {
+        const errBody = await response.text().catch(() => "");
+        if (response.status === 400 || response.status === 403) {
+          throw new Error(
+            "Gemini API anahtarı geçersiz veya yetkisiz. Lütfen anahtarınızı kontrol edin.",
+          );
+        }
+        if (response.status === 429) {
+          throw new Error(
+            "Gemini API hız/kota sınırına ulaşıldı. Birkaç saniye sonra tekrar deneyin.",
+          );
+        }
+        throw new Error(
+          `Gemini API hatası (${response.status}): ${errBody.slice(0, 140)}`,
+        );
+      }
+
+      const data = (await response.json()) as {
+        candidates?: Array<{
+          content?: { parts?: Array<{ text?: string }> };
+        }>;
+      };
+
+      const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!rawText) {
+        throw new Error("Gemini API boş yanıt döndürdü.");
+      }
+
+      const wordTokens = tokenizeSubtitle(req.sentence).filter((t) => t.isWord);
+      const maxIndex = Math.max(0, wordTokens.length - 1);
+
+      return parseAIResponseJson(rawText, req.word, req.wordIndex, maxIndex);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        throw new Error("AI yanıtı zaman aşımına uğradı. İnternet bağlantınızı kontrol edin.");
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async testConnection(): Promise<{ ok: boolean; message: string }> {
+    if (!this.apiKey) {
+      return { ok: false, message: "API anahtarı boş." };
+    }
+    try {
+      const res = await this.lookupWord({
+        word: "reluctant",
+        wordIndex: 2,
+        sentence: "She was reluctant to leave.",
+      });
+      return {
+        ok: true,
+        message: `Bağlantı başarılı (${this.model}) — örnek: "${res.matchedExpression}" → "${res.contextualMeaningTr}"`,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        message: err instanceof Error ? err.message : "Bağlantı başarısız.",
+      };
+    }
+  }
+}
+
+interface MockPhraseEntry {
+  words: string[];
+  expression: string;
+  partOfSpeech: string;
+  meaningTr: string;
+  literalMeaningTr?: string;
+  level: CefrLevel;
+}
+
+const MOCK_PHRASES: MockPhraseEntry[] = [
+  {
+    words: ["put", "up", "with"],
+    expression: "put up with",
+    partOfSpeech: "phrasal verb",
+    meaningTr: "tahammül etmek, katlanmak",
+    literalMeaningTr: "Kalıp ifade: rahatsız edici bir duruma sabretmek",
+    level: "B2",
+  },
+  {
+    words: ["give", "up"],
+    expression: "give up",
+    partOfSpeech: "phrasal verb",
+    meaningTr: "pes etmek, vazgeçmek",
+    literalMeaningTr: "Kalıp ifade: çabalamayı bırakmak",
+    level: "B1",
+  },
+  {
+    words: ["figure", "out"],
+    expression: "figure out",
+    partOfSpeech: "phrasal verb",
+    meaningTr: "çözmek, anlamak",
+    literalMeaningTr: "Kalıp ifade: bir sorunu düşünerek çözmek",
+    level: "B1",
+  },
+  {
+    words: ["break", "a", "leg"],
+    expression: "break a leg",
+    partOfSpeech: "deyim",
+    meaningTr: "bol şans!",
+    literalMeaningTr: "Düz anlamı 'bacağını kır' olsa da sahne öncesi iyi şans dileğidir",
+    level: "B2",
+  },
+  {
+    words: ["run", "out", "of"],
+    expression: "run out of",
+    partOfSpeech: "phrasal verb",
+    meaningTr: "tükenmek, bitmek",
+    literalMeaningTr: "Kalıp ifade: elindeki stoğu bitirmek",
+    level: "B1",
+  },
+  {
+    words: ["look", "forward", "to"],
+    expression: "look forward to",
+    partOfSpeech: "phrasal verb",
+    meaningTr: "dört gözle beklemek",
+    literalMeaningTr: "Kalıp ifade: heyecanla beklemek",
+    level: "B1",
+  },
+];
+
+const MOCK_WORDS: Record<
+  string,
+  { partOfSpeech: string; meaningTr: string; level: CefrLevel }
+> = {
+  reluctant: { partOfSpeech: "sıfat", meaningTr: "isteksiz, gönülsüz", level: "B2" },
+  inevitable: { partOfSpeech: "sıfat", meaningTr: "kaçınılmaz", level: "C1" },
+  reckless: { partOfSpeech: "sıfat", meaningTr: "pervasız, dikkatsiz", level: "C1" },
+  betray: { partOfSpeech: "fiil", meaningTr: "ihanet etmek", level: "B2" },
+  compromise: { partOfSpeech: "isim", meaningTr: "uzlaşma, ödün verme", level: "B2" },
+  eventually: { partOfSpeech: "zarf", meaningTr: "sonunda, nihayetinde", level: "B1" },
+  suspicious: { partOfSpeech: "sıfat", meaningTr: "şüpheli, kuşkulu", level: "B2" },
+  subtle: { partOfSpeech: "sıfat", meaningTr: "ince, zor fark edilen", level: "C1" },
+  nonsense: { partOfSpeech: "isim", meaningTr: "saçmalık, anlamsız söz", level: "B2" },
+  anymore: { partOfSpeech: "zarf", meaningTr: "artık, bundan böyle", level: "A2" },
+  tonight: { partOfSpeech: "zarf", meaningTr: "bu gece", level: "A1" },
+  leave: { partOfSpeech: "fiil", meaningTr: "ayrılmak, gitmek", level: "A2" },
+  truth: { partOfSpeech: "isim", meaningTr: "gerçek, hakikat", level: "B1" },
+  evidence: { partOfSpeech: "isim", meaningTr: "kanıt, delil", level: "B2" },
+  witness: { partOfSpeech: "isim", meaningTr: "tanık, şahit", level: "B2" },
+  pretend: { partOfSpeech: "fiil", meaningTr: "numara yapmak, -mış gibi yapmak", level: "B1" },
+  deserve: { partOfSpeech: "fiil", meaningTr: "hak etmek", level: "B1" },
+  mystery: { partOfSpeech: "isim", meaningTr: "gizem, sır", level: "B1" },
+};
+
+export class MockAIProvider implements AIProvider {
+  readonly name = "mock";
+  private readonly artificialDelayMs: number;
+
+  constructor(artificialDelayMs = 25) {
+    this.artificialDelayMs = artificialDelayMs;
+  }
+
+  async lookupWord(req: WordLookupRequest): Promise<WordLookupResponse> {
+    if (this.artificialDelayMs > 0) {
+      await new Promise((r) => setTimeout(r, this.artificialDelayMs));
+    }
+
+    const wordTokens = tokenizeSubtitle(req.sentence).filter((t) => t.isWord);
+
+    // 1. Check multi-word phrasal verbs / idioms covering req.wordIndex
+    for (const phrase of MOCK_PHRASES) {
+      const len = phrase.words.length;
+      for (let start = 0; start <= wordTokens.length - len; start++) {
+        if (req.wordIndex < start || req.wordIndex >= start + len) continue;
+        const matchesAll = phrase.words.every(
+          (w, offset) => wordTokens[start + offset]?.normalized === w,
+        );
+        if (matchesAll) {
+          return {
+            matchedExpression: phrase.expression,
+            matchedWordIndices: Array.from({ length: len }, (_, i) => start + i),
+            partOfSpeech: phrase.partOfSpeech,
+            contextualMeaningTr: phrase.meaningTr,
+            literalMeaningTr: phrase.literalMeaningTr,
+            level: phrase.level,
+          };
+        }
+      }
+    }
+
+    // 2. Single-word dictionary lookup
+    const norm = req.word.toLowerCase().replace(/^[^a-z']+|[^a-z']+$/g, "");
+    const found = MOCK_WORDS[norm];
+    if (found) {
+      return {
+        matchedExpression: req.word,
+        matchedWordIndices: [req.wordIndex],
+        partOfSpeech: found.partOfSpeech,
+        contextualMeaningTr: found.meaningTr,
+        level: found.level,
+      };
+    }
+
+    return {
+      matchedExpression: req.word,
+      matchedWordIndices: [req.wordIndex],
+      partOfSpeech: "kelime",
+      contextualMeaningTr: `"${req.word}" (bağlamsal demo karşılığı)`,
+      level: "B1",
+    };
+  }
+
+  async testConnection(): Promise<{ ok: boolean; message: string }> {
+    return {
+      ok: true,
+      message: "Demo (Mock) AI modu aktif — yerel test sözlüğü çalışıyor.",
+    };
+  }
+}
