@@ -215,4 +215,58 @@ describe("GeminiProvider", () => {
     );
     expect(res.contextualMeaningTr).toBe("isteksiz");
   });
+
+  it("falls back to gemini-3.8-flash-lite automatically on 503 UNAVAILABLE", async () => {
+    const mockFetch = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 503,
+        text: async () =>
+          JSON.stringify({
+            error: { status: "UNAVAILABLE", message: "High demand" },
+          }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      matchedExpression: "reluctant",
+                      matchedWordIndices: [2],
+                      partOfSpeech: "sıfat",
+                      contextualMeaningTr: "isteksiz, gönülsüz",
+                      level: "B2",
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+      });
+
+    const provider = new GeminiProvider({
+      apiKey: "AIzaTestKey",
+      model: "gemini-3.8-flash",
+      fetchImpl: mockFetch as unknown as typeof fetch,
+    });
+
+    const res = await provider.lookupWord({
+      word: "reluctant",
+      wordIndex: 2,
+      sentence: "She was reluctant to leave.",
+    });
+
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(String(mockFetch.mock.calls[1][0])).toContain(
+      "gemini-3.8-flash-lite",
+    );
+    expect(res.contextualMeaningTr).toBe("isteksiz, gönülsüz");
+  });
 });

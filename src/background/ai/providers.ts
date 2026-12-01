@@ -55,13 +55,25 @@ export class GeminiProvider implements AIProvider {
   }
 
   private buildCandidateEndpoints(): string[] {
-    const modelEnc = encodeURIComponent(this.model);
+    const models =
+      this.model === "gemini-3.8-flash-lite"
+        ? ["gemini-3.8-flash-lite", "gemini-3.8-flash"]
+        : [this.model, "gemini-3.8-flash-lite"];
+
     const keyEnc = encodeURIComponent(this.apiKey);
-    const vertexUrl = `https://aiplatform.googleapis.com/v1/publishers/google/models/${modelEnc}:generateContent?key=${keyEnc}`;
-    const studioUrl = `https://generativelanguage.googleapis.com/v1beta/models/${modelEnc}:generateContent?key=${keyEnc}`;
-    return this.apiKey.startsWith("AQ.")
-      ? [vertexUrl, studioUrl]
-      : [studioUrl];
+    const urls: string[] = [];
+
+    for (const m of Array.from(new Set(models))) {
+      const modelEnc = encodeURIComponent(m);
+      const vertexUrl = `https://aiplatform.googleapis.com/v1/publishers/google/models/${modelEnc}:generateContent?key=${keyEnc}`;
+      const studioUrl = `https://generativelanguage.googleapis.com/v1beta/models/${modelEnc}:generateContent?key=${keyEnc}`;
+      if (this.apiKey.startsWith("AQ.")) {
+        urls.push(vertexUrl, studioUrl);
+      } else {
+        urls.push(studioUrl);
+      }
+    }
+    return urls;
   }
 
   async lookupWord(req: WordLookupRequest): Promise<WordLookupResponse> {
@@ -109,20 +121,19 @@ export class GeminiProvider implements AIProvider {
           const errBody = await response.text().catch(() => "");
           const detail = extractGoogleErrorDetail(errBody);
 
-          if (response.status === 429) {
-            throw new Error(
-              `Gemini API hız/kota sınırına ulaşıldı (429). ${detail || "Birkaç saniye sonra tekrar deneyin."}`,
-            );
-          }
-
           const err = new Error(
-            response.status === 400 || response.status === 401 || response.status === 403
-              ? `API anahtarı veya istek reddedildi (${response.status}): ${detail || "Lütfen anahtarınızı kontrol edin."}`
-              : `Gemini API hatası (${response.status}): ${detail}`,
+            response.status === 429
+              ? `Gemini API hız/kota sınırına ulaşıldı (429): ${detail || "Birkaç saniye sonra tekrar deneyin."}`
+              : response.status === 400 || response.status === 401 || response.status === 403
+                ? `API anahtarı veya istek reddedildi (${response.status}): ${detail || "Lütfen anahtarınızı kontrol edin."}`
+                : `Gemini API hatası (${response.status}): ${detail}`,
           );
 
-          // If AQ. key fails on Vertex Express with 400/401/403/404, try AI Studio fallback
-          if (i < endpoints.length - 1 && [400, 401, 403, 404].includes(response.status)) {
+          // Automatically fall back to next endpoint/model on transient 503/429 or routing 400/401/403/404
+          if (
+            i < endpoints.length - 1 &&
+            [400, 401, 403, 404, 429, 500, 503].includes(response.status)
+          ) {
             lastError = err;
             continue;
           }
