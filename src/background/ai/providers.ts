@@ -38,6 +38,8 @@ function extractGoogleErrorDetail(errBody: string): string {
   return errBody.replace(/\s+/g, " ").trim().slice(0, 180);
 }
 
+const modelsWithoutThinkingBudget = new Set<string>();
+
 export class GeminiProvider implements AIProvider {
   readonly name = "gemini";
   private readonly apiKey: string;
@@ -214,13 +216,13 @@ export class GeminiProvider implements AIProvider {
       },
     });
 
-    const callFastOrCompat = async (url: string) => {
+    const callFastOrCompat = async (modelId: string, url: string) => {
+      if (modelsWithoutThinkingBudget.has(modelId)) {
+        return this.callEndpoint(url, compatPayload, req);
+      }
       const res = await this.callEndpoint(url, fastPayload, req);
-      if (
-        !res.ok &&
-        res.status === 400 &&
-        /thinking/i.test(res.error.message)
-      ) {
+      if (!res.ok && res.status === 400) {
+        modelsWithoutThinkingBudget.add(modelId);
         return this.callEndpoint(url, compatPayload, req);
       }
       return res;
@@ -239,16 +241,16 @@ export class GeminiProvider implements AIProvider {
 
     for (const modelId of initialModels) {
       triedModels.add(modelId);
-      const res = await callFastOrCompat(this.buildUrl(modelId, false));
+      const res = await callFastOrCompat(modelId, this.buildUrl(modelId, false));
       if (res.ok) {
         this.lastSucceededModel = modelId;
         return res.data;
       }
       lastError = res.error;
 
-      // For AQ. keys, also try Vertex AI Express endpoint if AI Studio rejects auth
-      if (this.apiKey.startsWith("AQ.") && [400, 401, 403].includes(res.status)) {
-        const vRes = await callFastOrCompat(this.buildUrl(modelId, true));
+      // For AQ. keys, only try Vertex AI Express endpoint on auth rejection (401/403)
+      if (this.apiKey.startsWith("AQ.") && [401, 403].includes(res.status)) {
+        const vRes = await callFastOrCompat(modelId, this.buildUrl(modelId, true));
         if (vRes.ok) {
           this.lastSucceededModel = modelId;
           return vRes.data;
@@ -266,7 +268,7 @@ export class GeminiProvider implements AIProvider {
     for (const modelId of discovered.slice(0, 3)) {
       if (triedModels.has(modelId)) continue;
       triedModels.add(modelId);
-      const res = await callFastOrCompat(this.buildUrl(modelId, false));
+      const res = await callFastOrCompat(modelId, this.buildUrl(modelId, false));
       if (res.ok) {
         this.lastSucceededModel = modelId;
         return res.data;
