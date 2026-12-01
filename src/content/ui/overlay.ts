@@ -29,6 +29,14 @@ const OVERLAY_STYLES = `
     -webkit-user-select: none;
   }
 
+  :host(.wl-fullscreen) {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100vw !important;
+    height: 100vh !important;
+    z-index: 2147483647 !important;
+  }
+
   .wl-root {
     position: relative;
     width: 100%;
@@ -405,6 +413,10 @@ export class SubtitleOverlay {
 
     this.mount();
     document.addEventListener("fullscreenchange", this.handleFullscreenChange);
+    document.addEventListener(
+      "webkitfullscreenchange",
+      this.handleFullscreenChange as EventListener,
+    );
     document.addEventListener("pointerdown", this.handleOutsidePointerDown, true);
     document.addEventListener("keydown", this.handleKeyDown);
   }
@@ -418,11 +430,25 @@ export class SubtitleOverlay {
 
   mount(): void {
     if (this.destroyed) return;
-    const target = this.deps.getMountTarget();
+    const fsEl =
+      document.fullscreenElement ??
+      (document as Document & { webkitFullscreenElement?: Element | null })
+        .webkitFullscreenElement ??
+      null;
+    const isFullscreen = Boolean(fsEl);
+    this.host.classList.toggle("wl-fullscreen", isFullscreen);
+
+    let target = this.deps.getMountTarget();
+    if (target.tagName === "VIDEO") {
+      target = target.parentElement ?? document.body;
+    }
+
     if (this.host.parentElement !== target) {
-      const style = window.getComputedStyle(target);
-      if (style.position === "static" && target !== document.body) {
-        target.style.position = "relative";
+      if (!isFullscreen && target !== document.body) {
+        const style = window.getComputedStyle(target);
+        if (style.position === "static") {
+          target.style.position = "relative";
+        }
       }
       target.appendChild(this.host);
     }
@@ -446,6 +472,9 @@ export class SubtitleOverlay {
    */
   renderCue(cue: SubtitleCue | null): void {
     if (this.destroyed) return;
+    if (!this.host.isConnected) {
+      this.mount();
+    }
     if (this.currentCue && this.currentCue.text !== cue?.text) {
       this.prevSentence = this.currentCue.text;
     }
@@ -663,6 +692,10 @@ export class SubtitleOverlay {
     this.closePopover();
     this.playback.reset();
     document.removeEventListener("fullscreenchange", this.handleFullscreenChange);
+    document.removeEventListener(
+      "webkitfullscreenchange",
+      this.handleFullscreenChange as EventListener,
+    );
     document.removeEventListener("pointerdown", this.handleOutsidePointerDown, true);
     document.removeEventListener("keydown", this.handleKeyDown);
     this.host.remove();

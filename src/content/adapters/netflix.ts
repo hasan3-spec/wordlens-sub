@@ -15,8 +15,13 @@ export class NetflixAdapter implements SiteAdapter {
   }
 
   getOverlayMountTarget(): HTMLElement {
-    if (document.fullscreenElement instanceof HTMLElement) {
-      return document.fullscreenElement;
+    const fsEl =
+      document.fullscreenElement ??
+      (document as Document & { webkitFullscreenElement?: Element | null })
+        .webkitFullscreenElement ??
+      null;
+    if (fsEl instanceof HTMLElement) {
+      return fsEl;
     }
     return (
       document.querySelector<HTMLElement>(".watch-video") ??

@@ -60,15 +60,18 @@ class WordLensContentApp {
     this.watchSpaNavigation();
   }
 
+  private lastVideoEl: HTMLVideoElement | null = null;
+
   private attachForCurrentPage(): void {
     this.detach();
 
     const adapter = selectAdapter(new URL(window.location.href));
-    if (adapter.name === "generic" && !adapter.getVideoElement()) {
-      // Wait for dynamically inserted video elements on generic sites
+    const videoEl = adapter.getVideoElement();
+    if (adapter.name === "generic" && !videoEl) {
       return;
     }
 
+    this.lastVideoEl = videoEl;
     this.adapter = adapter;
     this.overlay = new SubtitleOverlay(this.settings, {
       getVideo: () => adapter.getVideoElement(),
@@ -111,7 +114,7 @@ class WordLensContentApp {
   }
 
   private watchSpaNavigation(): void {
-    // Handles YouTube/Netflix client-side navigation and late-loaded <video> tags
+    // Handles YouTube/Netflix client-side navigation, dynamic iframe players, and replaced <video> tags
     setInterval(() => {
       const currentUrl = window.location.href;
       if (currentUrl !== this.lastUrl) {
@@ -119,10 +122,22 @@ class WordLensContentApp {
         this.attachForCurrentPage();
         return;
       }
-      if (!this.overlay && document.querySelector("video")) {
+
+      const currentVideo = document.querySelector<HTMLVideoElement>("video");
+      if (!this.overlay && currentVideo) {
+        this.attachForCurrentPage();
+        return;
+      }
+
+      if (
+        this.overlay &&
+        this.lastVideoEl &&
+        !this.lastVideoEl.isConnected &&
+        currentVideo
+      ) {
         this.attachForCurrentPage();
       }
-    }, 1500);
+    }, 1200);
   }
 
   destroy(): void {

@@ -184,4 +184,34 @@ We must figure out the mystery before dawn.
     );
     expect(lookupCount).toBe(1);
   });
+
+  test("captures DOM captions from embedded web movie players (e.g., JWPlayer / Video.js)", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.goto(fixtureUrl);
+
+    // Simulate a movie player injecting JWPlayer-style DOM captions dynamically
+    await page.evaluate(() => {
+      const captions = document.createElement("div");
+      captions.className = "jw-captions";
+      const cue = document.createElement("div");
+      cue.className = "jw-text-track-cue";
+      cue.textContent = "Never give up on the truth.";
+      captions.appendChild(cue);
+      document.getElementById("player-shell")?.appendChild(captions);
+    });
+
+    const host = page.locator("#wordlens-sub-host");
+    const giveWord = host.locator('.wl-word[data-word="give"]');
+    await expect(giveWord).toBeVisible({ timeout: 3000 });
+
+    await giveWord.hover();
+    const popover = host.locator(".wl-popover");
+    await expect(popover).toHaveAttribute("data-visible", "true", {
+      timeout: 3000,
+    });
+    await expect(popover.locator(".wl-pop-word")).toHaveText("give up");
+    await expect(popover.locator(".wl-pop-meaning")).toContainText("pes etmek");
+  });
 });

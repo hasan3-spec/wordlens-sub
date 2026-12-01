@@ -6,6 +6,29 @@ import {
   type TimedSubtitleCue,
 } from "./srtParser";
 
+const HIDE_DOM_CAPTION_STYLE_ID = "wordlens-generic-hide-dom-captions";
+
+/**
+ * Known DOM caption selectors used by popular embedded movie/series players:
+ * JWPlayer, Video.js, Plyr, Artplayer, DPlayer, Shaka, Flowplayer, Clappr, etc.
+ */
+const DOM_CAPTION_SELECTORS = [
+  ".jw-captions .jw-text-track-cue",
+  ".jw-captions",
+  ".vjs-text-track-display .vjs-text-track-cue",
+  ".vjs-text-track-cue",
+  ".plyr__captions .plyr__caption",
+  ".plyr__captions",
+  ".art-subtitle",
+  ".dplayer-subtitle",
+  ".shaka-text-container",
+  ".fp-captions",
+  ".clappr-subtitles",
+  "[data-testid='subtitles-container']",
+  "[class*='subtitle-text']",
+  "[class*='caption-text']",
+];
+
 export class GenericVideoAdapter implements SiteAdapter {
   readonly name = "generic";
   private externalCues: TimedSubtitleCue[] = [];
@@ -13,6 +36,7 @@ export class GenericVideoAdapter implements SiteAdapter {
   private nativeHidden = false;
   private lastEmittedText = "";
   private cueCounter = 0;
+  private domCaptionsActive = false;
 
   matches(_url: URL): boolean {
     return true;
@@ -21,7 +45,6 @@ export class GenericVideoAdapter implements SiteAdapter {
   getVideoElement(): HTMLVideoElement | null {
     const videos = Array.from(document.querySelectorAll<HTMLVideoElement>("video"));
     if (videos.length === 0) return null;
-    // Prefer the largest visible video on page
     return videos.sort((a, b) => {
       const areaA = a.clientWidth * a.clientHeight;
       const areaB = b.clientWidth * b.clientHeight;
@@ -30,16 +53,30 @@ export class GenericVideoAdapter implements SiteAdapter {
   }
 
   getOverlayMountTarget(): HTMLElement {
-    if (document.fullscreenElement instanceof HTMLElement) {
-      return document.fullscreenElement;
+    const fsEl =
+      document.fullscreenElement ??
+      (document as Document & { webkitFullscreenElement?: Element | null })
+        .webkitFullscreenElement ??
+      null;
+    if (fsEl instanceof HTMLElement) {
+      return fsEl.tagName === "VIDEO" ? fsEl.parentElement ?? document.body : fsEl;
     }
+
     const video = this.getVideoElement();
-    if (video?.parentElement) {
-      const parentStyle = window.getComputedStyle(video.parentElement);
-      if (parentStyle.position === "static") {
-        video.parentElement.style.position = "relative";
+    if (video) {
+      // Prefer known player root wrappers so overlay sits above player controls cleanly
+      const playerRoot = video.closest<HTMLElement>(
+        ".jwplayer, .video-js, .plyr, .art-video-player, .dplayer, .shaka-video-container, [data-player]",
+      );
+      if (playerRoot) return playerRoot;
+
+      if (video.parentElement) {
+        const parentStyle = window.getComputedStyle(video.parentElement);
+        if (parentStyle.position === "static") {
+          video.parentElement.style.position = "relative";
+        }
+        return video.parentElement;
       }
-      return video.parentElement;
     }
     return document.body;
   }
@@ -47,16 +84,38 @@ export class GenericVideoAdapter implements SiteAdapter {
   setNativeSubtitlesHidden(hidden: boolean): void {
     this.nativeHidden = hidden;
     const video = this.getVideoElement();
-    if (!video) return;
-
-    for (let i = 0; i < video.textTracks.length; i++) {
-      const track = video.textTracks[i];
-      if (hidden && track.mode === "showing") {
-        // 'hidden' keeps cuechange events firing while hiding browser native captions
-        track.mode = "hidden";
-      } else if (!hidden && track.mode === "hidden") {
-        track.mode = "showing";
+    if (video) {
+      for (let i = 0; i < video.textTracks.length; i++) {
+        const track = video.textTracks[i];
+        if (hidden && track.mode === "showing") {
+          track.mode = "hidden";
+        } else if (!hidden && track.mode === "hidden") {
+          track.mode = "showing";
+        }
       }
+    }
+
+    this.syncDomCaptionHiding();
+  }
+
+  private syncDomCaptionHiding(): void {
+    let styleEl = document.getElementById(
+      HIDE_DOM_CAPTION_STYLE_ID,
+    ) as HTMLStyleElement | null;
+    if (this.nativeHidden && this.domCaptionsActive) {
+      if (!styleEl) {
+        styleEl = document.createElement("style");
+        styleEl.id = HIDE_DOM_CAPTION_STYLE_ID;
+        styleEl.textContent = `
+          ${DOM_CAPTION_SELECTORS.join(",\n")} {
+            opacity: 0 !important;
+            pointer-events: none !important;
+          }
+        `;
+        document.head.appendChild(styleEl);
+      }
+    } else if (styleEl) {
+      styleEl.remove();
     }
   }
 
@@ -69,6 +128,23 @@ export class GenericVideoAdapter implements SiteAdapter {
       this.activeCallback(active);
     }
     return this.externalCues.length;
+  }
+
+  private readDomCaptions(): string {
+    for (const selector of DOM_CAPTION_SELECTORS) {
+      const nodes = Array.from(document.querySelectorAll<HTMLElement>(selector));
+      if (nodes.length === 0) continue;
+      // Ignore anything inside our own shadow host
+      const texts = nodes
+        .filter((n) => !n.closest("#wordlens-sub-host"))
+        .map((n) => n.textContent ?? "")
+        .map((t) => cleanSubtitleText(t))
+        .filter(Boolean);
+      if (texts.length > 0) {
+        return Array.from(new Set(texts)).join("\n");
+      }
+    }
+    return "";
   }
 
   onSubtitleChange(callback: (cue: SubtitleCue | null) => void): () => void {
@@ -91,30 +167,55 @@ export class GenericVideoAdapter implements SiteAdapter {
       }
     };
 
-    const handleTimeUpdate = () => {
+    const readActiveTrackText = (): string => {
+      const tracks = video.textTracks;
+      for (let i = 0; i < tracks.length; i++) {
+        const track = tracks[i];
+        if (track.mode === "disabled") continue;
+        const activeCues = track.activeCues;
+        if (!activeCues || activeCues.length === 0) continue;
+        const lines: string[] = [];
+        for (let j = 0; j < activeCues.length; j++) {
+          const cue = activeCues[j] as VTTCue;
+          if (typeof cue.text === "string") {
+            lines.push(cue.text);
+          }
+        }
+        if (lines.length > 0) return lines.join("\n");
+      }
+      return "";
+    };
+
+    const syncAllSources = () => {
+      // 1. External user-loaded SRT/VTT takes top priority
       if (this.externalCues.length > 0) {
         const cue = findCueAtTime(this.externalCues, video.currentTime);
         emitText(cue?.text ?? "");
-      }
-    };
-
-    const readActiveTrack = (track: TextTrack) => {
-      if (this.externalCues.length > 0) return; // External SRT takes precedence
-      const activeCues = track.activeCues;
-      if (!activeCues || activeCues.length === 0) {
-        emitText("");
         return;
       }
-      const lines: string[] = [];
-      for (let i = 0; i < activeCues.length; i++) {
-        const cue = activeCues[i] as VTTCue;
-        if (typeof cue.text === "string") {
-          lines.push(cue.text);
-        }
+
+      // 2. Native HTML5 video.textTracks
+      const trackText = readActiveTrackText();
+      if (trackText) {
+        emitText(trackText);
+        return;
       }
-      emitText(lines.join("\n"));
+
+      // 3. Popular custom web player DOM captions (JWPlayer, Video.js, Plyr, etc.)
+      const domText = this.readDomCaptions();
+      if (domText) {
+        if (!this.domCaptionsActive) {
+          this.domCaptionsActive = true;
+          this.syncDomCaptionHiding();
+        }
+        emitText(domText);
+        return;
+      }
+
+      emitText("");
     };
 
+    const boundTracks = new WeakSet<TextTrack>();
     const trackCleanups: Array<() => void> = [];
 
     const bindTracks = () => {
@@ -123,13 +224,22 @@ export class GenericVideoAdapter implements SiteAdapter {
 
       for (let i = 0; i < tracks.length; i++) {
         const track = tracks[i];
-        if (
-          track.language?.toLowerCase().startsWith("en") ||
-          track.label?.toLowerCase().includes("english") ||
-          track.mode === "showing"
-        ) {
+        if (track.mode === "showing") {
           preferredTrack = track;
           break;
+        }
+      }
+      if (!preferredTrack) {
+        for (let i = 0; i < tracks.length; i++) {
+          const track = tracks[i];
+          if (
+            track.language?.toLowerCase().startsWith("en") ||
+            track.label?.toLowerCase().includes("english") ||
+            track.label?.toLowerCase().includes("ingilizce")
+          ) {
+            preferredTrack = track;
+            break;
+          }
         }
       }
       if (!preferredTrack && tracks.length > 0) {
@@ -143,23 +253,45 @@ export class GenericVideoAdapter implements SiteAdapter {
         } else if (this.nativeHidden && track.mode === "showing") {
           track.mode = "hidden";
         }
-        const onCueChange = () => readActiveTrack(track);
-        track.addEventListener("cuechange", onCueChange);
-        trackCleanups.push(() =>
-          track.removeEventListener("cuechange", onCueChange),
-        );
-        if (track === preferredTrack) {
-          readActiveTrack(track);
+
+        if (!boundTracks.has(track)) {
+          boundTracks.add(track);
+          const onCueChange = () => syncAllSources();
+          track.addEventListener("cuechange", onCueChange);
+          trackCleanups.push(() =>
+            track.removeEventListener("cuechange", onCueChange),
+          );
         }
       }
+
+      syncAllSources();
     };
 
+    const onTracksChanged = () => bindTracks();
+    video.textTracks.addEventListener("addtrack", onTracksChanged);
+    video.textTracks.addEventListener("change", onTracksChanged);
+    video.addEventListener("timeupdate", syncAllSources);
+
+    const domObserver = new MutationObserver(() => {
+      if (this.externalCues.length === 0) {
+        syncAllSources();
+      }
+    });
+    domObserver.observe(document.body, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+
     bindTracks();
-    video.addEventListener("timeupdate", handleTimeUpdate);
 
     return () => {
       this.activeCallback = null;
-      video.removeEventListener("timeupdate", handleTimeUpdate);
+      this.domCaptionsActive = false;
+      video.textTracks.removeEventListener("addtrack", onTracksChanged);
+      video.textTracks.removeEventListener("change", onTracksChanged);
+      video.removeEventListener("timeupdate", syncAllSources);
+      domObserver.disconnect();
       for (const cleanup of trackCleanups) cleanup();
       this.setNativeSubtitlesHidden(false);
     };

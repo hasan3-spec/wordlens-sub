@@ -22,8 +22,13 @@ export class YouTubeAdapter implements SiteAdapter {
   }
 
   getOverlayMountTarget(): HTMLElement {
-    if (document.fullscreenElement instanceof HTMLElement) {
-      return document.fullscreenElement;
+    const fsEl =
+      document.fullscreenElement ??
+      (document as Document & { webkitFullscreenElement?: Element | null })
+        .webkitFullscreenElement ??
+      null;
+    if (fsEl instanceof HTMLElement) {
+      return fsEl;
     }
     return (
       document.querySelector<HTMLElement>("#movie_player") ??
@@ -77,10 +82,7 @@ export class YouTubeAdapter implements SiteAdapter {
     };
 
     const observer = new MutationObserver(readCaptions);
-    const target =
-      document.querySelector("#movie_player") ?? document.body;
-
-    observer.observe(target, {
+    observer.observe(document.body, {
       childList: true,
       subtree: true,
       characterData: true,
