@@ -29,7 +29,11 @@ async function setRaw<T>(key: string, value: T): Promise<void> {
   memoryStore.set(key, value);
 }
 
-const DEPRECATED_MODELS = new Set(["gemini-2.5-flash", "gemini-2.0-flash"]);
+const DEPRECATED_MODELS = new Set([
+  "gemini-2.5-flash",
+  "gemini-2.0-flash",
+  "gemini-3.8-flash-lite",
+]);
 
 export async function getSettings(): Promise<UserSettings> {
   const stored = await getRaw<Partial<UserSettings>>(SETTINGS_KEY);

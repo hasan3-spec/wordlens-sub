@@ -172,30 +172,37 @@ describe("GeminiProvider", () => {
     }
   });
 
-  it("automatically routes AQ. keys to Vertex AI Express Mode endpoint", async () => {
-    const mockFetch = vi.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      json: async () => ({
-        candidates: [
-          {
-            content: {
-              parts: [
-                {
-                  text: JSON.stringify({
-                    matchedExpression: "reluctant",
-                    matchedWordIndices: [2],
-                    partOfSpeech: "sıfat",
-                    contextualMeaningTr: "isteksiz",
-                    level: "B2",
-                  }),
-                },
-              ],
+  it("falls back to Vertex AI Express endpoint for AQ. keys when AI Studio rejects auth", async () => {
+    const mockFetch = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 403,
+        text: async () => "Forbidden on AI Studio",
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      matchedExpression: "reluctant",
+                      matchedWordIndices: [2],
+                      partOfSpeech: "sıfat",
+                      contextualMeaningTr: "isteksiz",
+                      level: "B2",
+                    }),
+                  },
+                ],
+              },
             },
-          },
-        ],
-      }),
-    });
+          ],
+        }),
+      });
 
     const provider = new GeminiProvider({
       apiKey: "AQ.Ab8RN6ExampleKey",
@@ -209,14 +216,14 @@ describe("GeminiProvider", () => {
       sentence: "She was reluctant to leave.",
     });
 
-    const calledUrl = String(mockFetch.mock.calls[0][0]);
-    expect(calledUrl).toContain(
+    const secondUrl = String(mockFetch.mock.calls[1][0]);
+    expect(secondUrl).toContain(
       "https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-3.8-flash:generateContent",
     );
     expect(res.contextualMeaningTr).toBe("isteksiz");
   });
 
-  it("falls back to gemini-3.8-flash-lite automatically on 503 UNAVAILABLE", async () => {
+  it("falls back to gemini-flash-lite-latest automatically on 503 UNAVAILABLE", async () => {
     const mockFetch = vi
       .fn()
       .mockResolvedValueOnce({
@@ -265,8 +272,71 @@ describe("GeminiProvider", () => {
 
     expect(mockFetch).toHaveBeenCalledTimes(2);
     expect(String(mockFetch.mock.calls[1][0])).toContain(
-      "gemini-3.8-flash-lite",
+      "gemini-flash-lite-latest",
     );
     expect(res.contextualMeaningTr).toBe("isteksiz, gönülsüz");
+  });
+
+  it("discovers live models via ListModels when static aliases return 404/503", async () => {
+    const mockFetch = vi.fn(async (url: string) => {
+      if (url.includes("/v1beta/models?")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            models: [
+              {
+                name: "models/gemini-3.5-flash-lite",
+                supportedGenerationMethods: ["generateContent"],
+              },
+            ],
+          }),
+        };
+      }
+      if (url.includes("gemini-3.5-flash-lite")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      text: JSON.stringify({
+                        matchedExpression: "reluctant",
+                        matchedWordIndices: [2],
+                        partOfSpeech: "sıfat",
+                        contextualMeaningTr: "isteksiz",
+                        level: "B2",
+                      }),
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+        };
+      }
+      return {
+        ok: false,
+        status: 503,
+        text: async () => "Busy",
+      };
+    });
+
+    const provider = new GeminiProvider({
+      apiKey: "AIzaTestKey",
+      model: "gemini-3.8-flash",
+      fetchImpl: mockFetch as unknown as typeof fetch,
+    });
+
+    const res = await provider.lookupWord({
+      word: "reluctant",
+      wordIndex: 2,
+      sentence: "She was reluctant to leave.",
+    });
+
+    expect(res.contextualMeaningTr).toBe("isteksiz");
   });
 });

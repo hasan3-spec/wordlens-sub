@@ -44,36 +44,136 @@ export class GeminiProvider implements AIProvider {
   private readonly model: string;
   private readonly timeoutMs: number;
   private readonly fetchImpl: typeof fetch;
+  private lastSucceededModel: string;
 
   constructor(options: GeminiProviderOptions) {
     this.apiKey = options.apiKey.trim();
-    this.model = options.model?.trim() || "gemini-3.8-flash";
+    this.model = options.model?.trim() || "gemini-flash-lite-latest";
+    this.lastSucceededModel = this.model;
     this.timeoutMs = options.timeoutMs ?? 8000;
     this.fetchImpl =
       options.fetchImpl ??
       ((input, init) => globalThis.fetch(input, init));
   }
 
-  private buildCandidateEndpoints(): string[] {
-    const models =
-      this.model === "gemini-3.8-flash-lite"
-        ? ["gemini-3.8-flash-lite", "gemini-3.8-flash"]
-        : [this.model, "gemini-3.8-flash-lite"];
-
+  private buildUrl(modelId: string, useVertexExpress = false): string {
+    const modelEnc = encodeURIComponent(modelId);
     const keyEnc = encodeURIComponent(this.apiKey);
-    const urls: string[] = [];
+    return useVertexExpress
+      ? `https://aiplatform.googleapis.com/v1/publishers/google/models/${modelEnc}:generateContent?key=${keyEnc}`
+      : `https://generativelanguage.googleapis.com/v1beta/models/${modelEnc}:generateContent?key=${keyEnc}`;
+  }
 
-    for (const m of Array.from(new Set(models))) {
-      const modelEnc = encodeURIComponent(m);
-      const vertexUrl = `https://aiplatform.googleapis.com/v1/publishers/google/models/${modelEnc}:generateContent?key=${keyEnc}`;
-      const studioUrl = `https://generativelanguage.googleapis.com/v1beta/models/${modelEnc}:generateContent?key=${keyEnc}`;
-      if (this.apiKey.startsWith("AQ.")) {
-        urls.push(vertexUrl, studioUrl);
-      } else {
-        urls.push(studioUrl);
-      }
+  private async discoverAvailableFlashModels(): Promise<string[]> {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(this.apiKey)}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const fetchFn = this.fetchImpl;
+      const res = await fetchFn(url, { method: "GET", signal: controller.signal });
+      if (!res.ok) return [];
+      const data = (await res.json()) as {
+        models?: Array<{
+          name?: string;
+          supportedGenerationMethods?: string[];
+        }>;
+      };
+      const names = (data.models ?? [])
+        .filter((m) =>
+          m.supportedGenerationMethods?.includes("generateContent"),
+        )
+        .map((m) => (m.name ?? "").replace(/^models\//, ""))
+        .filter(
+          (id) =>
+            id.startsWith("gemini-") &&
+            !/(tts|image|embedding|audio|robotics|computer-use|vision|exp)/i.test(
+              id,
+            ),
+        );
+
+      // Prefer flash-lite, then flash, then other gemini text models
+      const score = (id: string) => {
+        if (id.includes("flash-lite")) return 0;
+        if (id.includes("flash")) return 1;
+        return 2;
+      };
+      return names.sort((a, b) => score(a) - score(b));
+    } catch {
+      return [];
+    } finally {
+      clearTimeout(timer);
     }
-    return urls;
+  }
+
+  private async callEndpoint(
+    url: string,
+    payload: string,
+    req: WordLookupRequest,
+  ): Promise<{ ok: true; data: WordLookupResponse } | { ok: false; status: number; error: Error }> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    try {
+      const fetchFn = this.fetchImpl;
+      const response = await fetchFn(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
+        body: payload,
+      });
+
+      if (!response.ok) {
+        const errBody = await response.text().catch(() => "");
+        const detail = extractGoogleErrorDetail(errBody);
+        const err = new Error(
+          response.status === 429
+            ? `Gemini API hız/kota sınırına ulaşıldı (429): ${detail || "Birkaç saniye sonra tekrar deneyin."}`
+            : response.status === 400 || response.status === 401 || response.status === 403
+              ? `API anahtarı veya istek reddedildi (${response.status}): ${detail || "Lütfen anahtarınızı kontrol edin."}`
+              : `Gemini API hatası (${response.status}): ${detail}`,
+        );
+        return { ok: false, status: response.status, error: err };
+      }
+
+      const data = (await response.json()) as {
+        candidates?: Array<{
+          content?: { parts?: Array<{ text?: string }> };
+        }>;
+      };
+
+      const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!rawText) {
+        return {
+          ok: false,
+          status: 502,
+          error: new Error("Gemini API boş yanıt döndürdü."),
+        };
+      }
+
+      const wordTokens = tokenizeSubtitle(req.sentence).filter((t) => t.isWord);
+      const maxIndex = Math.max(0, wordTokens.length - 1);
+
+      return {
+        ok: true,
+        data: parseAIResponseJson(rawText, req.word, req.wordIndex, maxIndex),
+      };
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        return {
+          ok: false,
+          status: 408,
+          error: new Error(
+            "AI yanıtı zaman aşımına uğradı. İnternet bağlantınızı kontrol edin.",
+          ),
+        };
+      }
+      return {
+        ok: false,
+        status: 0,
+        error: err instanceof Error ? err : new Error(String(err)),
+      };
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async lookupWord(req: WordLookupRequest): Promise<WordLookupResponse> {
@@ -100,74 +200,52 @@ export class GeminiProvider implements AIProvider {
       },
     });
 
-    const endpoints = this.buildCandidateEndpoints();
-    const fetchFn = this.fetchImpl;
+    const initialModels = Array.from(
+      new Set([
+        this.model,
+        "gemini-flash-lite-latest",
+        "gemini-flash-latest",
+      ]),
+    );
+
     let lastError: Error | null = null;
+    const triedModels = new Set<string>();
 
-    for (let i = 0; i < endpoints.length; i++) {
-      const endpoint = endpoints[i];
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), this.timeoutMs);
-
-      try {
-        const response = await fetchFn(endpoint, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          signal: controller.signal,
-          body: payload,
-        });
-
-        if (!response.ok) {
-          const errBody = await response.text().catch(() => "");
-          const detail = extractGoogleErrorDetail(errBody);
-
-          const err = new Error(
-            response.status === 429
-              ? `Gemini API hız/kota sınırına ulaşıldı (429): ${detail || "Birkaç saniye sonra tekrar deneyin."}`
-              : response.status === 400 || response.status === 401 || response.status === 403
-                ? `API anahtarı veya istek reddedildi (${response.status}): ${detail || "Lütfen anahtarınızı kontrol edin."}`
-                : `Gemini API hatası (${response.status}): ${detail}`,
-          );
-
-          // Automatically fall back to next endpoint/model on transient 503/429 or routing 400/401/403/404
-          if (
-            i < endpoints.length - 1 &&
-            [400, 401, 403, 404, 429, 500, 503].includes(response.status)
-          ) {
-            lastError = err;
-            continue;
-          }
-          throw err;
-        }
-
-        const data = (await response.json()) as {
-          candidates?: Array<{
-            content?: { parts?: Array<{ text?: string }> };
-          }>;
-        };
-
-        const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (!rawText) {
-          throw new Error("Gemini API boş yanıt döndürdü.");
-        }
-
-        const wordTokens = tokenizeSubtitle(req.sentence).filter((t) => t.isWord);
-        const maxIndex = Math.max(0, wordTokens.length - 1);
-
-        return parseAIResponseJson(rawText, req.word, req.wordIndex, maxIndex);
-      } catch (err) {
-        if (err instanceof DOMException && err.name === "AbortError") {
-          throw new Error(
-            "AI yanıtı zaman aşımına uğradı. İnternet bağlantınızı kontrol edin.",
-          );
-        }
-        lastError = err instanceof Error ? err : new Error(String(err));
-        if (i === endpoints.length - 1) {
-          throw lastError;
-        }
-      } finally {
-        clearTimeout(timer);
+    for (const modelId of initialModels) {
+      triedModels.add(modelId);
+      const res = await this.callEndpoint(this.buildUrl(modelId, false), payload, req);
+      if (res.ok) {
+        this.lastSucceededModel = modelId;
+        return res.data;
       }
+      lastError = res.error;
+
+      // For AQ. keys, also try Vertex AI Express endpoint if AI Studio rejects auth
+      if (this.apiKey.startsWith("AQ.") && [400, 401, 403].includes(res.status)) {
+        const vRes = await this.callEndpoint(this.buildUrl(modelId, true), payload, req);
+        if (vRes.ok) {
+          this.lastSucceededModel = modelId;
+          return vRes.data;
+        }
+        lastError = vRes.error;
+      }
+
+      if (![404, 429, 500, 503].includes(res.status)) {
+        throw lastError;
+      }
+    }
+
+    // Dynamic fallback: query ListModels to discover live generateContent models on this account
+    const discovered = await this.discoverAvailableFlashModels();
+    for (const modelId of discovered.slice(0, 3)) {
+      if (triedModels.has(modelId)) continue;
+      triedModels.add(modelId);
+      const res = await this.callEndpoint(this.buildUrl(modelId, false), payload, req);
+      if (res.ok) {
+        this.lastSucceededModel = modelId;
+        return res.data;
+      }
+      lastError = res.error;
     }
 
     throw lastError ?? new Error("Gemini API isteği başarısız oldu.");
@@ -185,7 +263,7 @@ export class GeminiProvider implements AIProvider {
       });
       return {
         ok: true,
-        message: `Bağlantı başarılı (${this.model}) — örnek: "${res.matchedExpression}" → "${res.contextualMeaningTr}"`,
+        message: `Bağlantı başarılı (${this.lastSucceededModel}) — örnek: "${res.matchedExpression}" → "${res.contextualMeaningTr}"`,
       };
     } catch (err) {
       return {

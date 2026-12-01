@@ -54,7 +54,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   fontSizePx: 26,
   hoverDelayMs: 120,
   geminiApiKey: "",
-  geminiModel: "gemini-3.8-flash",
+  geminiModel: "gemini-flash-lite-latest",
   useMockProvider: false,
 };
 
