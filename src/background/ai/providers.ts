@@ -23,6 +23,21 @@ export interface GeminiProviderOptions {
   fetchImpl?: typeof fetch;
 }
 
+function extractGoogleErrorDetail(errBody: string): string {
+  try {
+    const parsed = JSON.parse(errBody) as {
+      error?: { message?: string; status?: string };
+    };
+    const msg = parsed.error?.message?.trim();
+    const status = parsed.error?.status?.trim();
+    if (msg && status) return `${status}: ${msg}`;
+    if (msg) return msg;
+  } catch {
+    // fallback to raw text
+  }
+  return errBody.replace(/\s+/g, " ").trim().slice(0, 180);
+}
+
 export class GeminiProvider implements AIProvider {
   readonly name = "gemini";
   private readonly apiKey: string;
@@ -39,6 +54,16 @@ export class GeminiProvider implements AIProvider {
       ((input, init) => globalThis.fetch(input, init));
   }
 
+  private buildCandidateEndpoints(): string[] {
+    const modelEnc = encodeURIComponent(this.model);
+    const keyEnc = encodeURIComponent(this.apiKey);
+    const vertexUrl = `https://aiplatform.googleapis.com/v1/publishers/google/models/${modelEnc}:generateContent?key=${keyEnc}`;
+    const studioUrl = `https://generativelanguage.googleapis.com/v1beta/models/${modelEnc}:generateContent?key=${keyEnc}`;
+    return this.apiKey.startsWith("AQ.")
+      ? [vertexUrl, studioUrl]
+      : [studioUrl];
+  }
+
   async lookupWord(req: WordLookupRequest): Promise<WordLookupResponse> {
     if (!this.apiKey) {
       throw new Error(
@@ -46,78 +71,95 @@ export class GeminiProvider implements AIProvider {
       );
     }
 
-    const isVertexExpressKey = this.apiKey.startsWith("AQ.");
-    const endpoint = isVertexExpressKey
-      ? `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(this.model)}:generateContent?key=${encodeURIComponent(this.apiKey)}`
-      : `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(this.model)}:generateContent?key=${encodeURIComponent(this.apiKey)}`;
+    const payload = JSON.stringify({
+      systemInstruction: {
+        parts: [{ text: SYSTEM_INSTRUCTION }],
+      },
+      contents: [
+        {
+          role: "user",
+          parts: [{ text: buildContextualPrompt(req) }],
+        },
+      ],
+      generationConfig: {
+        temperature: 0.1,
+        maxOutputTokens: 512,
+        responseMimeType: "application/json",
+      },
+    });
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    const endpoints = this.buildCandidateEndpoints();
+    const fetchFn = this.fetchImpl;
+    let lastError: Error | null = null;
 
-    try {
-      const fetchFn = this.fetchImpl;
-      const response = await fetchFn(endpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        signal: controller.signal,
-        body: JSON.stringify({
-          systemInstruction: {
-            parts: [{ text: SYSTEM_INSTRUCTION }],
-          },
-          contents: [
-            {
-              role: "user",
-              parts: [{ text: buildContextualPrompt(req) }],
-            },
-          ],
-          generationConfig: {
-            temperature: 0.1,
-            maxOutputTokens: 220,
-            responseMimeType: "application/json",
-          },
-        }),
-      });
+    for (let i = 0; i < endpoints.length; i++) {
+      const endpoint = endpoints[i];
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), this.timeoutMs);
 
-      if (!response.ok) {
-        const errBody = await response.text().catch(() => "");
-        if (response.status === 400 || response.status === 403) {
+      try {
+        const response = await fetchFn(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
+          body: payload,
+        });
+
+        if (!response.ok) {
+          const errBody = await response.text().catch(() => "");
+          const detail = extractGoogleErrorDetail(errBody);
+
+          if (response.status === 429) {
+            throw new Error(
+              `Gemini API hız/kota sınırına ulaşıldı (429). ${detail || "Birkaç saniye sonra tekrar deneyin."}`,
+            );
+          }
+
+          const err = new Error(
+            response.status === 400 || response.status === 401 || response.status === 403
+              ? `API anahtarı veya istek reddedildi (${response.status}): ${detail || "Lütfen anahtarınızı kontrol edin."}`
+              : `Gemini API hatası (${response.status}): ${detail}`,
+          );
+
+          // If AQ. key fails on Vertex Express with 400/401/403/404, try AI Studio fallback
+          if (i < endpoints.length - 1 && [400, 401, 403, 404].includes(response.status)) {
+            lastError = err;
+            continue;
+          }
+          throw err;
+        }
+
+        const data = (await response.json()) as {
+          candidates?: Array<{
+            content?: { parts?: Array<{ text?: string }> };
+          }>;
+        };
+
+        const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (!rawText) {
+          throw new Error("Gemini API boş yanıt döndürdü.");
+        }
+
+        const wordTokens = tokenizeSubtitle(req.sentence).filter((t) => t.isWord);
+        const maxIndex = Math.max(0, wordTokens.length - 1);
+
+        return parseAIResponseJson(rawText, req.word, req.wordIndex, maxIndex);
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") {
           throw new Error(
-            "Gemini API anahtarı geçersiz veya yetkisiz. Lütfen anahtarınızı kontrol edin.",
+            "AI yanıtı zaman aşımına uğradı. İnternet bağlantınızı kontrol edin.",
           );
         }
-        if (response.status === 429) {
-          throw new Error(
-            "Gemini API hız/kota sınırına ulaşıldı. Birkaç saniye sonra tekrar deneyin.",
-          );
+        lastError = err instanceof Error ? err : new Error(String(err));
+        if (i === endpoints.length - 1) {
+          throw lastError;
         }
-        throw new Error(
-          `Gemini API hatası (${response.status}): ${errBody.slice(0, 140)}`,
-        );
+      } finally {
+        clearTimeout(timer);
       }
-
-      const data = (await response.json()) as {
-        candidates?: Array<{
-          content?: { parts?: Array<{ text?: string }> };
-        }>;
-      };
-
-      const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (!rawText) {
-        throw new Error("Gemini API boş yanıt döndürdü.");
-      }
-
-      const wordTokens = tokenizeSubtitle(req.sentence).filter((t) => t.isWord);
-      const maxIndex = Math.max(0, wordTokens.length - 1);
-
-      return parseAIResponseJson(rawText, req.word, req.wordIndex, maxIndex);
-    } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError") {
-        throw new Error("AI yanıtı zaman aşımına uğradı. İnternet bağlantınızı kontrol edin.");
-      }
-      throw err;
-    } finally {
-      clearTimeout(timer);
     }
+
+    throw lastError ?? new Error("Gemini API isteği başarısız oldu.");
   }
 
   async testConnection(): Promise<{ ok: boolean; message: string }> {

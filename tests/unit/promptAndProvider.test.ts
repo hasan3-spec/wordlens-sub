@@ -126,7 +126,7 @@ describe("GeminiProvider", () => {
         wordIndex: 0,
         sentence: "Truth hurts.",
       }),
-    ).rejects.toThrow(/geçersiz/i);
+    ).rejects.toThrow(/403.*API key invalid/i);
   });
 
   it("never binds global fetch to the GeminiProvider instance (Firefox WebIDL safety)", async () => {
