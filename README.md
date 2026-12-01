@@ -5,6 +5,9 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/hasan3-spec/wordlens-sub/actions/workflows/ci.yml">
+    <img alt="CI & Build" src="https://github.com/hasan3-spec/wordlens-sub/actions/workflows/ci.yml/badge.svg" />
+  </a>
   <img alt="Manifest V3" src="https://img.shields.io/badge/Manifest-V3-38bdf8?style=flat-square" />
   <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-5.8-3178c6?style=flat-square" />
   <img alt="Browsers" src="https://img.shields.io/badge/Chrome%20%7C%20Edge%20%7C%20Firefox%20%7C%20Tablet-supported-10b981?style=flat-square" />
@@ -44,28 +47,46 @@ o kelimenin **bulunduğu cümledeki gerçek Türkçe anlamını** (deyim / *phra
 
 ---
 
-## Kurulum ve Çalıştırma (Sıfırdan)
+## Kurulum (Aşama Aşama)
 
-### Gereksinimler
+Eklentiyi kurmak için **3 farklı yöntemden** size uygun olanı seçebilirsiniz:
+
+### Gereksinimler (Kaynak Koddan Derleyecekseniz)
 - [Node.js](https://nodejs.org/) **v20 veya üzeri** (v22 LTS önerilir)
 - Chrome, Edge, Brave veya Firefox tarayıcı
 
-### 1. Repoyu Klonlayın ve Bağımlılıkları Kurun
+### 1. Projeyi Bilgisayarınıza Alın
+
+#### Yöntem A — Git ile Klonlama (Önerilen)
 ```bash
 git clone https://github.com/hasan3-spec/wordlens-sub.git
 cd wordlens-sub
-npm install
 ```
 
-### 2. Eklentiyi Derleyin
+#### Yöntem B — ZIP Olarak İndirme (Git Kullanmayanlar İçin)
+1. Bu GitHub sayfasında sağ üstteki yeşil **`<> Code`** butonuna tıklayın.
+2. **`Download ZIP`** seçeneğine basıp dosyayı indirin.
+3. İnen `wordlens-sub-main.zip` dosyasını klasöre çıkartın.
+4. Terminal (Windows'ta PowerShell veya Komut İstemi) açıp klasörün içine girin:
+   ```bash
+   cd wordlens-sub-main
+   ```
+
+#### Yöntem C — Derlemeden Hazır Paketi İndirme (Node.js Gerekmez)
+1. Yukarıdaki **`Actions`** sekmesine tıklayın ve en üstteki yeşil tikli (`✓`) **`CI & Extension Build`** çalışmasını açın.
+2. Sayfanın altındaki **`Artifacts`** bölümünden tarayıcınıza uygun paketi indirin:
+   - Chrome / Edge / Brave için: **`wordlens-sub-chrome`**
+   - Firefox için: **`wordlens-sub-firefox`**
+3. İnen ZIP dosyasını bir klasöre çıkartın ve doğrudan **Adım 3 (Tarayıcıya Yükleyin)** bölümüne geçin.
+
+### 2. Bağımlılıkları Kurun ve Eklentiyi Derleyin (Yöntem A ve B için)
 ```bash
+npm install
 npm run build
 ```
-Derleme tamamlandığında tarayıcıya hazır eklenti klasörleri oluşturulur:
+Derleme birkaç saniye içinde tamamlanır ve iki hazır eklenti klasörü üretir:
 - **Chrome / Edge / Brave / Opera:** `dist/chrome/`
 - **Firefox / Android Firefox:** `dist/firefox/`
-
-> Alternatif olarak GitHub Actions sekmesindeki son başarılı koşunun **Artifacts** bölümünden hazır `wordlens-sub-chrome` veya `wordlens-sub-firefox` paketini derlemeden indirebilirsiniz.
 
 ---
 
@@ -75,7 +96,7 @@ Derleme tamamlandığında tarayıcıya hazır eklenti klasörleri oluşturulur:
 1. Tarayıcınızın adres çubuğuna `chrome://extensions` (Edge için `edge://extensions`) yazın.
 2. Sağ üst köşeden **Geliştirici Modu (Developer Mode)** anahtarını açın.
 3. **Paketlenmemiş öğe yükle (Load unpacked)** butonuna tıklayın.
-4. Proje içindeki **`dist/chrome`** klasörünü seçin.
+4. Proje içindeki **`dist/chrome`** klasörünü seçin (Yöntem C ile indirdiyseniz çıkarttığınız klasörü seçin).
 5. Tarayıcının sağ üstündeki uzantılar (yapboz) ikonundan **WordLens Sub**'ı sabitleyin.
 
 #### Mozilla Firefox (PC)
@@ -89,14 +110,30 @@ Derleme tamamlandığında tarayıcıya hazır eklenti klasörleri oluşturulur:
 
 ---
 
-### 4. İlk Kullanım (Gemini API Anahtarı veya Demo Modu)
+## Çalıştırma ve Kullanım (Aşama Aşama)
 
+### Adım 1 — İlk Ayar (Gemini API Anahtarı veya Demo Modu)
 1. Tarayıcı araç çubuğundaki **WordLens Sub** ikonuna tıklayın.
-2. İki moddan birini seçin:
-   - **Gerçek Bağlamsal AI Modu (Önerilen):** [Google AI Studio](https://aistudio.google.com/apikey) üzerinden ücretsiz bir **Gemini API Anahtarı** alın, eklenti ayarlarındaki **Gemini API Anahtarı** alanına yapıştırın ve **Bağlantıyı Test Et** butonuna basın.
-   - **Anında Deneme (Demo Modu):** API anahtarı girmeden hemen test etmek için **Demo (Çevrimdışı Test) Modu** anahtarını açın.
-3. YouTube veya Netflix'te **İngilizce altyazılı** bir video açın (oynatıcıda İngilizce altyazı `CC` açık olmalıdır).
-4. **PC'de** herhangi bir kelimenin üzerine fareyle gelin; **tablette** kelimeye dokunun.
+2. En üstteki anahtarın **açık** olduğundan emin olun.
+3. Çeviri modunu seçin:
+   - **Gerçek Bağlamsal AI Modu (Önerilen):** [Google AI Studio](https://aistudio.google.com/apikey) üzerinden ücretsiz bir **Gemini API Anahtarı** oluşturun, eklentideki **Gemini API Anahtarı** kutusuna yapıştırın ve **Bağlantıyı Test Et** butonuna basın.
+   - **Anında Deneme (Demo Modu):** API anahtarı almadan hemen denemek için **Demo (Çevrimdışı Test) Modu** anahtarını açın.
+
+### Adım 2 — Videoyu Başlatın
+1. YouTube, Netflix veya herhangi bir HTML5 video sitesinde **İngilizce altyazılı** bir dizi, film ya da video açın.
+2. Oynatıcının kendi **İngilizce Altyazı (`CC`)** seçeneğini açın (eklenti bunu otomatik algılayıp etkileşimli katmana dönüştürür).
+3. Altyazısı gömülü olmayan bir sitedeyseniz, video altındaki **`SRT/VTT Yükle`** butonuna tıklayıp bilgisayarınızdaki İngilizce `.srt` veya `.vtt` dosyasını seçin.
+
+### Adım 3 — İzlerken Kelimelere Bakın
+- **Bilgisayarda (PC):** Anlamını bilmediğiniz kelimenin üzerine fareyle gelin (`hover`). 120 ms sonra cümle içi Türkçe anlam kartı açılır; deyim/phrasal verb varsa ilgili tüm kelimeler birlikte vurgulanır.
+- **Tablette / Dokunmatik Ekranda:** Kelimeye tek dokunun (`tap`). Kapatmak için ekranın boş bir yerine dokunun.
+- **Video Akışını Yönetme:**
+  - Varsayılan olarak video ve İngilizce altyazı akmaya devam ederken açılan anlam kartı okumanız için sabit kalır.
+  - Kelimeye bakarken videonun durmasını isterseniz, video altındaki **`Oto-Duraklat`** butonuna (veya eklenti ayarlarına) tek tıkla geçiş yapabilirsiniz.
+- **Telaffuz ve Kelime Defteri:**
+  - Anlam kartındaki **🔊 (Hoparlör)** ikonuyla İngilizce telaffuzu dinleyin.
+  - **🔖 (Kaydet)** ikonuyla kelimeyi *geçtiği cümleyle birlikte* kaydedin.
+  - Eklenti popup'ındaki **Kelime Defteri** sekmesinden tüm kelimelerinizi arayın veya tek tıkla **`Anki / CSV İndir`** ile dışa aktarın.
 
 ---
 
