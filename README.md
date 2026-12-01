@@ -36,14 +36,14 @@ o kelimenin **bulunduğu cümledeki gerçek Türkçe anlamını** (deyim / *phra
 ## Öne Çıkan Özellikler
 
 - **Saf İngilizce Altyazı Akışı:** Altyazı İngilizce akmaya devam eder; sadece takıldığınız kelimelere bakarsınız.
-- **Bağlamsal AI & Phrasal Verb / Deyim Vurgulama:** Gemini Flash API ile kelimenin sözlükteki rastgele anlamı yerine *o cümledeki* anlamını döndürür (`put up with → tahammül etmek`, `break a leg → bol şans!`) ve kalıbı oluşturan tüm kelimeleri birlikte vurgular.
+- **Bağlamsal AI & Phrasal Verb / Deyim Vurgulama:** **Gemini Flash** (düşük gecikmeli `MINIMAL` düşünme) veya **Groq (`llama-3.1-8b-instant` — sıfır düşünme, ~150-200 ms)** ile kelimenin sözlükteki rastgele anlamı yerine *o cümledeki* anlamını döndürür (`put up with → tahammül etmek`, `break a leg → bol şans!`) ve kalıbı oluşturan tüm kelimeleri birlikte vurgular.
 - **Esnek Video Oynatma Kontrolü:**
-  - *Varsayılan (Akış Modu):* Video ve alttaki altyazı akmaya devam ederken, açılan anlam kartı okumanız için ekranda sabit kalır.
+  - *Varsayılan (Akış Modu):* Video ve alttaki altyazı akmaya devam ederken, açılan anlam kartı okumanız için ekranda sabit kalır; fareyi çektiğinizde hızlıca (~0.55 sn) kapanır.
   - *Otomatik Duraklatma Modu:* Tek tıkla açıldığında kelimeye gelince/dokununca video durur, ayrılınca kaldığı yerden devam eder.
 - **PC + Tablet / Dokunmatik Uyumlu:** `PointerEvent` mimarisi ve genişletilmiş dokunma alanlarıyla hem masaüstünde hem dokunmatik ekranlarda (Android Firefox/Edge/Kiwi, dokunmatik Windows laptoplar) rahat kullanılır.
 - **Sesli Telaffuz & Kelime Defteri:** Anlam kartındaki ikonlarla tek tıkla İngilizce telaffuz dinleyebilir, kelimeyi **geçtiği cümleyle birlikte** kaydedebilir ve **Anki / CSV** olarak dışa aktarabilirsiniz.
 - **IndexedDB Önbellekleme:** Daha önce baktığınız kelime + cümle kombinasyonları anında (`0 ms`) ve ekstra API çağrısı yapmadan açılır.
-- **Geniş Site Desteği:** YouTube, Netflix ve HTML5 `<video>` kullanan tüm web siteleri + harici `.srt` / `.vtt` altyazı dosyası yükleme desteği.
+- **Geniş Site ve Gömülü Oynatıcı Desteği:** YouTube (tam ekran dahil), Netflix, `<iframe>` içindeki gömülü film/dizi oynatıcıları (JWPlayer, Video.js, Plyr, Artplayer vb.) ve harici `.srt` / `.vtt` altyazı dosyası yükleme desteği.
 
 ---
 
@@ -112,12 +112,14 @@ Derleme birkaç saniye içinde tamamlanır ve iki hazır eklenti klasörü üret
 
 ## Çalıştırma ve Kullanım (Aşama Aşama)
 
-### Adım 1 — İlk Ayar (Gemini API Anahtarı veya Demo Modu)
+### Adım 1 — İlk Ayar (Groq, Gemini veya Demo Modu)
 1. Tarayıcı araç çubuğundaki **WordLens Sub** ikonuna tıklayın.
 2. En üstteki anahtarın **açık** olduğundan emin olun.
-3. Çeviri modunu seçin:
-   - **Gerçek Bağlamsal AI Modu (Önerilen):** [Google AI Studio](https://aistudio.google.com/apikey) üzerinden ücretsiz bir **Gemini API Anahtarı** oluşturun, eklentideki **Gemini API Anahtarı** kutusuna yapıştırın ve **Bağlantıyı Test Et** butonuna basın.
+3. Üç ücretsiz seçenekten birini seçin:
+   - **Groq — En Hızlı & Düşünmeyen (Önerilen):** [console.groq.com/keys](https://console.groq.com/keys) üzerinden ücretsiz (kredi kartsız) bir `gsk_...` anahtarı oluşturun, eklentide **Sağlayıcı → Groq** seçip anahtarı yapıştırın (`llama-3.1-8b-instant`, ~150–200 ms).
+   - **Gemini (Google AI Studio):** [aistudio.google.com/apikey](https://aistudio.google.com/apikey) üzerinden ücretsiz bir `AIza...` veya `AQ....` anahtarı oluşturun, **Sağlayıcı → Gemini** seçip anahtarı yapıştırın (`gemini-flash-lite-latest`).
    - **Anında Deneme (Demo Modu):** API anahtarı almadan hemen denemek için **Demo (Çevrimdışı Test) Modu** anahtarını açın.
+4. **Bağlantıyı Test Et** butonuna basıp yeşil **"Bağlantı başarılı"** mesajını görün.
 
 ### Adım 2 — Videoyu Başlatın
 1. YouTube, Netflix veya herhangi bir HTML5 video sitesinde **İngilizce altyazılı** bir dizi, film ya da video açın.
@@ -125,7 +127,7 @@ Derleme birkaç saniye içinde tamamlanır ve iki hazır eklenti klasörü üret
 3. Altyazısı gömülü olmayan bir sitedeyseniz, video altındaki **`SRT/VTT Yükle`** butonuna tıklayıp bilgisayarınızdaki İngilizce `.srt` veya `.vtt` dosyasını seçin.
 
 ### Adım 3 — İzlerken Kelimelere Bakın
-- **Bilgisayarda (PC):** Anlamını bilmediğiniz kelimenin üzerine fareyle gelin (`hover`). 120 ms sonra cümle içi Türkçe anlam kartı açılır; deyim/phrasal verb varsa ilgili tüm kelimeler birlikte vurgulanır.
+- **Bilgisayarda (PC):** Anlamını bilmediğiniz kelimenin üzerine fareyle gelin (`hover`). ~60 ms sonra cümle içi Türkçe anlam kartı açılır; deyim/phrasal verb varsa ilgili tüm kelimeler birlikte vurgulanır. Fareyi çektiğinizde kart ~0.55 saniyede temizce kapanır.
 - **Tablette / Dokunmatik Ekranda:** Kelimeye tek dokunun (`tap`). Kapatmak için ekranın boş bir yerine dokunun.
 - **Video Akışını Yönetme:**
   - Varsayılan olarak video ve İngilizce altyazı akmaya devam ederken açılan anlam kartı okumanız için sabit kalır.
