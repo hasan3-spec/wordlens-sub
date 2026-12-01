@@ -156,6 +156,12 @@ main {
   gap: 5px;
 }
 
+.field-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
 input[type="password"],
 input[type="search"],
 select {

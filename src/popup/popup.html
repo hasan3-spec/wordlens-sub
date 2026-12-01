@@ -60,25 +60,55 @@
         </div>
 
         <div class="card">
-          <div class="card-title">Yapay Zeka Motoru (Gemini API)</div>
+          <div class="card-title">Yapay Zeka Motoru</div>
           <label class="field">
-            <span class="label">Gemini API Anahtarı</span>
-            <input
-              type="password"
-              id="input-apikey"
-              placeholder="AIza... veya AQ...."
-              autocomplete="off"
-            />
-          </label>
-
-          <label class="field">
-            <span class="label">Model</span>
-            <select id="select-model">
-              <option value="gemini-flash-lite-latest">gemini-flash-lite-latest (Önerilen — Ultra Hızlı)</option>
-              <option value="gemini-flash-latest">gemini-flash-latest (Yüksek Kalite)</option>
-              <option value="gemini-3.8-flash">gemini-3.8-flash (Sabit Sürüm)</option>
+            <span class="label">Sağlayıcı</span>
+            <select id="select-provider">
+              <option value="gemini">Gemini (Google — Ücretsiz)</option>
+              <option value="groq">Groq (Llama 3.1 8B — Düşünmeyen & Ultra Hızlı, Ücretsiz)</option>
             </select>
           </label>
+
+          <div id="group-gemini" class="field-group">
+            <label class="field">
+              <span class="label">Gemini API Anahtarı</span>
+              <input
+                type="password"
+                id="input-apikey"
+                placeholder="AIza... veya AQ...."
+                autocomplete="off"
+              />
+            </label>
+
+            <label class="field">
+              <span class="label">Model</span>
+              <select id="select-model">
+                <option value="gemini-flash-lite-latest">gemini-flash-lite-latest (Önerilen — En Hızlı)</option>
+                <option value="gemini-flash-latest">gemini-flash-latest (Yüksek Kalite)</option>
+                <option value="gemini-3.8-flash">gemini-3.8-flash (Sabit Sürüm)</option>
+              </select>
+            </label>
+          </div>
+
+          <div id="group-groq" class="field-group" style="display: none;">
+            <label class="field">
+              <span class="label">Groq API Anahtarı (console.groq.com)</span>
+              <input
+                type="password"
+                id="input-groq-apikey"
+                placeholder="gsk_..."
+                autocomplete="off"
+              />
+            </label>
+
+            <label class="field">
+              <span class="label">Model</span>
+              <select id="select-groq-model">
+                <option value="llama-3.1-8b-instant">llama-3.1-8b-instant (Düşünmeyen — ~150ms)</option>
+                <option value="llama-3.3-70b-versatile">llama-3.3-70b-versatile (Düşünmeyen — Çok Yüksek Kalite)</option>
+              </select>
+            </label>
+          </div>
 
           <div class="row compact">
             <div>

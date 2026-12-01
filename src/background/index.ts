@@ -6,6 +6,7 @@ import {
   updateSettings,
 } from "../shared/storage";
 import type {
+  AIProviderKind,
   RuntimeMessage,
   RuntimeResponse,
   WordLookupRequest,
@@ -13,6 +14,7 @@ import type {
 } from "../shared/types";
 import {
   GeminiProvider,
+  GroqProvider,
   MockAIProvider,
   type AIProvider,
 } from "./ai/providers";
@@ -22,12 +24,20 @@ const cache = new LookupCache();
 const inFlightLookups = new Map<string, Promise<WordLookupResponse>>();
 
 async function resolveProvider(
+  overrideProvider?: AIProviderKind,
   overrideApiKey?: string,
   overrideModel?: string,
 ): Promise<AIProvider> {
   const settings = await getSettings();
   if (settings.useMockProvider && !overrideApiKey) {
     return new MockAIProvider();
+  }
+  const activeProvider = overrideProvider ?? settings.provider;
+  if (activeProvider === "groq") {
+    return new GroqProvider({
+      apiKey: overrideApiKey ?? settings.groqApiKey,
+      model: overrideModel ?? settings.groqModel,
+    });
   }
   return new GeminiProvider({
     apiKey: overrideApiKey ?? settings.geminiApiKey,
@@ -95,6 +105,7 @@ export async function handleRuntimeMessage(
       }
       case "TEST_CONNECTION": {
         const provider = await resolveProvider(
+          message.payload?.provider,
           message.payload?.apiKey,
           message.payload?.model,
         );

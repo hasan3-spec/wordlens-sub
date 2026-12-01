@@ -5,6 +5,7 @@ import {
 } from "../../src/background/ai/prompt";
 import {
   GeminiProvider,
+  GroqProvider,
   MockAIProvider,
 } from "../../src/background/ai/providers";
 
@@ -338,5 +339,49 @@ describe("GeminiProvider", () => {
     });
 
     expect(res.contextualMeaningTr).toBe("isteksiz");
+  });
+});
+
+describe("GroqProvider", () => {
+  it("calls Groq OpenAI-compatible endpoint with llama-3.1-8b-instant and parses JSON", async () => {
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                matchedExpression: "put up with",
+                matchedWordIndices: [2, 3, 4],
+                partOfSpeech: "phrasal verb",
+                contextualMeaningTr: "tahammül etmek",
+                level: "B2",
+              }),
+            },
+          },
+        ],
+      }),
+    });
+
+    const provider = new GroqProvider({
+      apiKey: "gsk_test_key",
+      model: "llama-3.1-8b-instant",
+      fetchImpl: mockFetch as unknown as typeof fetch,
+    });
+
+    const res = await provider.lookupWord({
+      word: "put",
+      wordIndex: 2,
+      sentence: "I can't put up with this.",
+    });
+
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(String(mockFetch.mock.calls[0][0])).toBe(
+      "https://api.groq.com/openai/v1/chat/completions",
+    );
+    expect(res.matchedExpression).toBe("put up with");
+    expect(res.matchedWordIndices).toEqual([2, 3, 4]);
+    expect(res.contextualMeaningTr).toBe("tahammül etmek");
   });
 });

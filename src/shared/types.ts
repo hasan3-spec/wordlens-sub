@@ -36,14 +36,19 @@ export interface SavedWord {
   savedAt: number;
 }
 
+export type AIProviderKind = "gemini" | "groq";
+
 export interface UserSettings {
   enabled: boolean;
   autoPause: boolean;
   pinDurationMs: number;
   fontSizePx: number;
   hoverDelayMs: number;
+  provider: AIProviderKind;
   geminiApiKey: string;
   geminiModel: string;
+  groqApiKey: string;
+  groqModel: string;
   useMockProvider: boolean;
 }
 
@@ -53,8 +58,11 @@ export const DEFAULT_SETTINGS: UserSettings = {
   pinDurationMs: 2200,
   fontSizePx: 26,
   hoverDelayMs: 60,
+  provider: "gemini",
   geminiApiKey: "",
   geminiModel: "gemini-flash-lite-latest",
+  groqApiKey: "",
+  groqModel: "llama-3.1-8b-instant",
   useMockProvider: false,
 };
 
@@ -65,7 +73,14 @@ export type RuntimeMessage =
   | { type: "DELETE_SAVED_WORD"; payload: { id: string } }
   | { type: "GET_SETTINGS" }
   | { type: "UPDATE_SETTINGS"; payload: Partial<UserSettings> }
-  | { type: "TEST_CONNECTION"; payload?: { apiKey?: string; model?: string } }
+  | {
+      type: "TEST_CONNECTION";
+      payload?: {
+        provider?: AIProviderKind;
+        apiKey?: string;
+        model?: string;
+      };
+    }
   | { type: "CLEAR_CACHE" };
 
 export type RuntimeResponse<T = unknown> =

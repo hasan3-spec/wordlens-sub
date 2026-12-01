@@ -1,5 +1,6 @@
 import { exportSavedWordsToCsv } from "../shared/csv";
 import type {
+  AIProviderKind,
   RuntimeMessage,
   RuntimeResponse,
   SavedWord,
@@ -138,9 +139,19 @@ async function initPopup(): Promise<void> {
   const labelPin = qs<HTMLElement>("#label-pin");
   const rangeFont = qs<HTMLInputElement>("#range-font");
   const labelFont = qs<HTMLElement>("#label-font");
+  const selectProvider = qs<HTMLSelectElement>("#select-provider");
+  const groupGemini = qs<HTMLDivElement>("#group-gemini");
+  const groupGroq = qs<HTMLDivElement>("#group-groq");
   const inputApiKey = qs<HTMLInputElement>("#input-apikey");
   const selectModel = qs<HTMLSelectElement>("#select-model");
+  const inputGroqKey = qs<HTMLInputElement>("#input-groq-apikey");
+  const selectGroqModel = qs<HTMLSelectElement>("#select-groq-model");
   const toggleMock = qs<HTMLInputElement>("#toggle-mock");
+
+  const syncProviderVisibility = (provider: AIProviderKind) => {
+    groupGemini.style.display = provider === "gemini" ? "flex" : "none";
+    groupGroq.style.display = provider === "groq" ? "flex" : "none";
+  };
 
   toggleEnabled.checked = settings.enabled;
   toggleAutoPause.checked = settings.autoPause;
@@ -148,8 +159,12 @@ async function initPopup(): Promise<void> {
   labelPin.textContent = `${(settings.pinDurationMs / 1000).toFixed(1)} sn`;
   rangeFont.value = String(settings.fontSizePx);
   labelFont.textContent = `${settings.fontSizePx} px`;
+  selectProvider.value = settings.provider;
+  syncProviderVisibility(settings.provider);
   inputApiKey.value = settings.geminiApiKey;
   selectModel.value = settings.geminiModel;
+  inputGroqKey.value = settings.groqApiKey;
+  selectGroqModel.value = settings.groqModel;
   toggleMock.checked = settings.useMockProvider;
 
   const savePatch = async (patch: Partial<UserSettings>) => {
@@ -175,11 +190,22 @@ async function initPopup(): Promise<void> {
     labelFont.textContent = `${px} px`;
     savePatch({ fontSizePx: px });
   });
+  selectProvider.addEventListener("change", () => {
+    const nextProvider = selectProvider.value as AIProviderKind;
+    syncProviderVisibility(nextProvider);
+    savePatch({ provider: nextProvider });
+  });
   inputApiKey.addEventListener("change", () =>
     savePatch({ geminiApiKey: inputApiKey.value.trim() }),
   );
   selectModel.addEventListener("change", () =>
     savePatch({ geminiModel: selectModel.value }),
+  );
+  inputGroqKey.addEventListener("change", () =>
+    savePatch({ groqApiKey: inputGroqKey.value.trim() }),
+  );
+  selectGroqModel.addEventListener("change", () =>
+    savePatch({ groqModel: selectGroqModel.value }),
   );
   toggleMock.addEventListener("change", () =>
     savePatch({ useMockProvider: toggleMock.checked }),
@@ -191,16 +217,25 @@ async function initPopup(): Promise<void> {
     btnTest.disabled = true;
     setStatus("Bağlantı test ediliyor...");
     try {
+      const provider = selectProvider.value as AIProviderKind;
+      const apiKey =
+        provider === "groq"
+          ? inputGroqKey.value.trim()
+          : inputApiKey.value.trim();
+      const model =
+        provider === "groq" ? selectGroqModel.value : selectModel.value;
+
       await savePatch({
+        provider,
         geminiApiKey: inputApiKey.value.trim(),
         geminiModel: selectModel.value,
+        groqApiKey: inputGroqKey.value.trim(),
+        groqModel: selectGroqModel.value,
       });
+
       const res = await sendMessage<{ ok: boolean; message: string }>({
         type: "TEST_CONNECTION",
-        payload: {
-          apiKey: inputApiKey.value.trim(),
-          model: selectModel.value,
-        },
+        payload: { provider, apiKey, model },
       });
       setStatus(res.message, res.ok ? "ok" : "err");
     } catch (err) {

@@ -38,7 +38,8 @@ function extractGoogleErrorDetail(errBody: string): string {
   return errBody.replace(/\s+/g, " ").trim().slice(0, 180);
 }
 
-const modelsWithoutThinkingBudget = new Set<string>();
+type ThinkingMode = "minimal" | "budget0" | "compat";
+const modelThinkingModeCache = new Map<string, ThinkingMode>();
 
 export class GeminiProvider implements AIProvider {
   readonly name = "gemini";
@@ -197,7 +198,17 @@ export class GeminiProvider implements AIProvider {
       ],
     };
 
-    const fastPayload = JSON.stringify({
+    const minimalPayload = JSON.stringify({
+      ...baseBody,
+      generationConfig: {
+        temperature: 0.1,
+        maxOutputTokens: 180,
+        responseMimeType: "application/json",
+        thinkingConfig: { thinkingLevel: "MINIMAL" },
+      },
+    });
+
+    const budgetZeroPayload = JSON.stringify({
       ...baseBody,
       generationConfig: {
         temperature: 0.1,
@@ -216,16 +227,40 @@ export class GeminiProvider implements AIProvider {
       },
     });
 
+    const payloadForMode = (mode: ThinkingMode): string => {
+      if (mode === "minimal") return minimalPayload;
+      if (mode === "budget0") return budgetZeroPayload;
+      return compatPayload;
+    };
+
     const callFastOrCompat = async (modelId: string, url: string) => {
-      if (modelsWithoutThinkingBudget.has(modelId)) {
-        return this.callEndpoint(url, compatPayload, req);
+      const cachedMode = modelThinkingModeCache.get(modelId);
+      if (cachedMode) {
+        return this.callEndpoint(url, payloadForMode(cachedMode), req);
       }
-      const res = await this.callEndpoint(url, fastPayload, req);
-      if (!res.ok && res.status === 400) {
-        modelsWithoutThinkingBudget.add(modelId);
-        return this.callEndpoint(url, compatPayload, req);
+
+      // 1. Try Gemini 3+ native thinkingLevel: "MINIMAL"
+      const resMinimal = await this.callEndpoint(url, minimalPayload, req);
+      if (resMinimal.ok) {
+        modelThinkingModeCache.set(modelId, "minimal");
+        return resMinimal;
       }
-      return res;
+      if (resMinimal.status !== 400) return resMinimal;
+
+      // 2. Try Gemini 2.5 thinkingBudget: 0
+      const resBudget = await this.callEndpoint(url, budgetZeroPayload, req);
+      if (resBudget.ok) {
+        modelThinkingModeCache.set(modelId, "budget0");
+        return resBudget;
+      }
+      if (resBudget.status !== 400) return resBudget;
+
+      // 3. Fallback without thinkingConfig
+      const resCompat = await this.callEndpoint(url, compatPayload, req);
+      if (resCompat.ok) {
+        modelThinkingModeCache.set(modelId, "compat");
+      }
+      return resCompat;
     };
 
     const initialModels = Array.from(
@@ -297,6 +332,130 @@ export class GeminiProvider implements AIProvider {
       return {
         ok: false,
         message: err instanceof Error ? err.message : "Bağlantı başarısız.",
+      };
+    }
+  }
+}
+
+export interface GroqProviderOptions {
+  apiKey: string;
+  model?: string;
+  timeoutMs?: number;
+  fetchImpl?: typeof fetch;
+}
+
+/**
+ * Ultra-fast non-thinking free-tier provider using Groq (Llama 3.1 8B Instant ~150-200ms).
+ */
+export class GroqProvider implements AIProvider {
+  readonly name = "groq";
+  private readonly apiKey: string;
+  private readonly model: string;
+  private readonly timeoutMs: number;
+  private readonly fetchImpl: typeof fetch;
+
+  constructor(options: GroqProviderOptions) {
+    this.apiKey = options.apiKey.trim();
+    this.model = options.model?.trim() || "llama-3.1-8b-instant";
+    this.timeoutMs = options.timeoutMs ?? 8000;
+    this.fetchImpl =
+      options.fetchImpl ??
+      ((input, init) => globalThis.fetch(input, init));
+  }
+
+  async lookupWord(req: WordLookupRequest): Promise<WordLookupResponse> {
+    if (!this.apiKey) {
+      throw new Error(
+        "Groq API anahtarı girilmemiş. console.groq.com adresinden ücretsiz anahtar alıp ayarlara ekleyin.",
+      );
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+
+    try {
+      const fetchFn = this.fetchImpl;
+      const response = await fetchFn(
+        "https://api.groq.com/openai/v1/chat/completions",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${this.apiKey}`,
+          },
+          signal: controller.signal,
+          body: JSON.stringify({
+            model: this.model,
+            temperature: 0.1,
+            max_tokens: 180,
+            response_format: { type: "json_object" },
+            messages: [
+              { role: "system", content: SYSTEM_INSTRUCTION },
+              { role: "user", content: buildContextualPrompt(req) },
+            ],
+          }),
+        },
+      );
+
+      if (!response.ok) {
+        const errBody = await response.text().catch(() => "");
+        const detail = extractGoogleErrorDetail(errBody);
+        if (response.status === 401 || response.status === 403) {
+          throw new Error(
+            `Groq API anahtarı geçersiz (${response.status}): ${detail || "Anahtarınızı kontrol edin."}`,
+          );
+        }
+        if (response.status === 429) {
+          throw new Error(
+            `Groq hız sınırına ulaşıldı (429): ${detail || "Birkaç saniye sonra tekrar deneyin."}`,
+          );
+        }
+        throw new Error(`Groq API hatası (${response.status}): ${detail}`);
+      }
+
+      const data = (await response.json()) as {
+        choices?: Array<{ message?: { content?: string } }>;
+      };
+
+      const rawText = data.choices?.[0]?.message?.content;
+      if (!rawText) {
+        throw new Error("Groq API boş yanıt döndürdü.");
+      }
+
+      const wordTokens = tokenizeSubtitle(req.sentence).filter((t) => t.isWord);
+      const maxIndex = Math.max(0, wordTokens.length - 1);
+
+      return parseAIResponseJson(rawText, req.word, req.wordIndex, maxIndex);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        throw new Error(
+          "Groq yanıtı zaman aşımına uğradı. İnternet bağlantınızı kontrol edin.",
+        );
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async testConnection(): Promise<{ ok: boolean; message: string }> {
+    if (!this.apiKey) {
+      return { ok: false, message: "Groq API anahtarı boş." };
+    }
+    try {
+      const res = await this.lookupWord({
+        word: "reluctant",
+        wordIndex: 2,
+        sentence: "She was reluctant to leave.",
+      });
+      return {
+        ok: true,
+        message: `Bağlantı başarılı (${this.model}) — örnek: "${res.matchedExpression}" → "${res.contextualMeaningTr}"`,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        message: err instanceof Error ? err.message : "Groq bağlantısı başarısız.",
       };
     }
   }
