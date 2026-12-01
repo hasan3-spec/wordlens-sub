@@ -29,9 +29,15 @@ async function setRaw<T>(key: string, value: T): Promise<void> {
   memoryStore.set(key, value);
 }
 
+const DEPRECATED_MODELS = new Set(["gemini-2.5-flash", "gemini-2.0-flash"]);
+
 export async function getSettings(): Promise<UserSettings> {
   const stored = await getRaw<Partial<UserSettings>>(SETTINGS_KEY);
-  return { ...DEFAULT_SETTINGS, ...(stored ?? {}) };
+  const merged: UserSettings = { ...DEFAULT_SETTINGS, ...(stored ?? {}) };
+  if (DEPRECATED_MODELS.has(merged.geminiModel)) {
+    merged.geminiModel = DEFAULT_SETTINGS.geminiModel;
+  }
+  return merged;
 }
 
 export async function updateSettings(

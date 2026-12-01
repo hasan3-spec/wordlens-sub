@@ -47,7 +47,7 @@ export class GeminiProvider implements AIProvider {
 
   constructor(options: GeminiProviderOptions) {
     this.apiKey = options.apiKey.trim();
-    this.model = options.model?.trim() || "gemini-2.5-flash";
+    this.model = options.model?.trim() || "gemini-3.8-flash";
     this.timeoutMs = options.timeoutMs ?? 8000;
     this.fetchImpl =
       options.fetchImpl ??

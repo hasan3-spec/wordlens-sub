@@ -92,7 +92,7 @@ describe("GeminiProvider", () => {
 
     const provider = new GeminiProvider({
       apiKey: "test-key",
-      model: "gemini-2.5-flash",
+      model: "gemini-3.8-flash",
       fetchImpl: mockFetch as unknown as typeof fetch,
     });
 
@@ -199,7 +199,7 @@ describe("GeminiProvider", () => {
 
     const provider = new GeminiProvider({
       apiKey: "AQ.Ab8RN6ExampleKey",
-      model: "gemini-2.5-flash",
+      model: "gemini-3.8-flash",
       fetchImpl: mockFetch as unknown as typeof fetch,
     });
 
@@ -211,7 +211,7 @@ describe("GeminiProvider", () => {
 
     const calledUrl = String(mockFetch.mock.calls[0][0]);
     expect(calledUrl).toContain(
-      "https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent",
+      "https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-3.8-flash:generateContent",
     );
     expect(res.contextualMeaningTr).toBe("isteksiz");
   });
