@@ -50,9 +50,9 @@ export interface UserSettings {
 export const DEFAULT_SETTINGS: UserSettings = {
   enabled: true,
   autoPause: false,
-  pinDurationMs: 4500,
+  pinDurationMs: 2200,
   fontSizePx: 26,
-  hoverDelayMs: 120,
+  hoverDelayMs: 60,
   geminiApiKey: "",
   geminiModel: "gemini-flash-lite-latest",
   useMockProvider: false,

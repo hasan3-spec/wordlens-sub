@@ -7,24 +7,9 @@ import { tokenizeSubtitle } from "../../content/ui/tokenizer";
 
 const VALID_LEVELS = new Set<CefrLevel>(["A1", "A2", "B1", "B2", "C1", "C2"]);
 
-export const SYSTEM_INSTRUCTION = `Sen İngilizce öğrenen Türkçe konuşan kullanıcılar için çalışan ultra-hızlı bağlamsal altyazı sözlüğüsün.
-Verilen İngilizce cümlede kullanıcının seçtiği kelimenin (indeks numarasıyla verilir) BU CÜMLEDEKİ gerçek Türkçe anlamını döndür.
-
-Kurallar:
-1. Eğer seçili kelime bir phrasal verb, deyim veya kalıp ifadenin parçasıysa (ör. "put up with", "give up", "figure out", "break a leg", "run out of"), tüm ifadeyi "matchedExpression" olarak yaz ve cümledeki tüm kelime indekslerini "matchedWordIndices" dizisinde ver.
-2. "contextualMeaningTr" alanı kısa, doğal, günlük Türkçe karşılık olsun (1-5 kelime).
-3. Sadece deyim/mecaz varsa "literalMeaningTr" alanına kısa bir açıklama ekle; düz anlamlı kelimelerde boş bırak.
-4. SADECE geçerli JSON döndür, başka hiçbir metin veya markdown ekleme.
-
-JSON şeması:
-{
-  "matchedExpression": "string",
-  "matchedWordIndices": [0],
-  "partOfSpeech": "fiil | isim | sıfat | zarf | deyim | phrasal verb | bağlaç | ünlem",
-  "contextualMeaningTr": "string",
-  "literalMeaningTr": "string (opsiyonel)",
-  "level": "A1 | A2 | B1 | B2 | C1 | C2"
-}`;
+export const SYSTEM_INSTRUCTION = `Hızlı İngilizce→Türkçe bağlamsal altyazı sözlüğüsün. SADECE geçerli JSON döndür.
+Seçili kelimenin bu cümledeki kısa doğal Türkçe anlamını (1-4 kelime) ver. Phrasal verb/deyim parçasıysa (ör. "put up with") tamamını matchedExpression ve tüm indekslerini matchedWordIndices içine yaz. Düz anlamsa literalMeaningTr boş bırak.
+Şema: {"matchedExpression":"","matchedWordIndices":[0],"partOfSpeech":"fiil|isim|sıfat|zarf|deyim|phrasal verb|bağlaç|ünlem","contextualMeaningTr":"","literalMeaningTr":"","level":"A1|A2|B1|B2|C1|C2"}`;
 
 export function buildContextualPrompt(req: WordLookupRequest): string {
   const tokens = tokenizeSubtitle(req.sentence).filter((t) => t.isWord);

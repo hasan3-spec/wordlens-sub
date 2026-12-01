@@ -19,6 +19,7 @@ import {
 import { buildCacheKey, LookupCache } from "./cache";
 
 const cache = new LookupCache();
+const inFlightLookups = new Map<string, Promise<WordLookupResponse>>();
 
 async function resolveProvider(
   overrideApiKey?: string,
@@ -43,10 +44,24 @@ async function handleLookup(
     return cached;
   }
 
-  const provider = await resolveProvider();
-  const result = await provider.lookupWord(req);
-  await cache.set(key, result);
-  return { ...result, fromCache: false };
+  const existingPromise = inFlightLookups.get(key);
+  if (existingPromise) {
+    return existingPromise;
+  }
+
+  const lookupPromise = (async () => {
+    const provider = await resolveProvider();
+    const result = await provider.lookupWord(req);
+    await cache.set(key, result);
+    return { ...result, fromCache: false };
+  })();
+
+  inFlightLookups.set(key, lookupPromise);
+  try {
+    return await lookupPromise;
+  } finally {
+    inFlightLookups.delete(key);
+  }
 }
 
 export async function handleRuntimeMessage(

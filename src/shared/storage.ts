@@ -41,6 +41,12 @@ export async function getSettings(): Promise<UserSettings> {
   if (DEPRECATED_MODELS.has(merged.geminiModel)) {
     merged.geminiModel = DEFAULT_SETTINGS.geminiModel;
   }
+  if (merged.hoverDelayMs === 120) {
+    merged.hoverDelayMs = DEFAULT_SETTINGS.hoverDelayMs;
+  }
+  if (merged.pinDurationMs === 4500) {
+    merged.pinDurationMs = DEFAULT_SETTINGS.pinDurationMs;
+  }
   return merged;
 }
 

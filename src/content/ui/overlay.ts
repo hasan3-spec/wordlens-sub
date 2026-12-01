@@ -475,10 +475,22 @@ export class SubtitleOverlay {
     if (!this.host.isConnected) {
       this.mount();
     }
-    if (this.currentCue && this.currentCue.text !== cue?.text) {
+    const sentenceChanged = this.currentCue?.text !== cue?.text;
+    if (this.currentCue && sentenceChanged) {
       this.prevSentence = this.currentCue.text;
     }
     this.currentCue = cue;
+
+    // When subtitle advances in flowing mode, keep card briefly pinned then auto-close
+    if (
+      sentenceChanged &&
+      this.popover.isVisible() &&
+      !this.settings.autoPause &&
+      !this.isPointerOnPopover
+    ) {
+      this.isPointerOnWord = false;
+      this.schedulePinnedAutoClose();
+    }
 
     this.subtitleBox.innerHTML = "";
     if (!cue || !cue.text.trim()) {
@@ -628,7 +640,7 @@ export class SubtitleOverlay {
 
   private scheduleCloseAfterMouseLeave(): void {
     this.clearCloseTimer();
-    const delay = this.settings.autoPause ? 260 : this.settings.pinDurationMs;
+    const delay = this.settings.autoPause ? 220 : 550;
     this.closeTimer = setTimeout(() => {
       if (!this.isPointerOnPopover && !this.isPointerOnWord) {
         this.closePopover();

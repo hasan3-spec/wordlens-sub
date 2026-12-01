@@ -183,7 +183,7 @@ export class GeminiProvider implements AIProvider {
       );
     }
 
-    const payload = JSON.stringify({
+    const baseBody = {
       systemInstruction: {
         parts: [{ text: SYSTEM_INSTRUCTION }],
       },
@@ -193,12 +193,38 @@ export class GeminiProvider implements AIProvider {
           parts: [{ text: buildContextualPrompt(req) }],
         },
       ],
+    };
+
+    const fastPayload = JSON.stringify({
+      ...baseBody,
       generationConfig: {
         temperature: 0.1,
-        maxOutputTokens: 512,
+        maxOutputTokens: 180,
+        responseMimeType: "application/json",
+        thinkingConfig: { thinkingBudget: 0 },
+      },
+    });
+
+    const compatPayload = JSON.stringify({
+      ...baseBody,
+      generationConfig: {
+        temperature: 0.1,
+        maxOutputTokens: 256,
         responseMimeType: "application/json",
       },
     });
+
+    const callFastOrCompat = async (url: string) => {
+      const res = await this.callEndpoint(url, fastPayload, req);
+      if (
+        !res.ok &&
+        res.status === 400 &&
+        /thinking/i.test(res.error.message)
+      ) {
+        return this.callEndpoint(url, compatPayload, req);
+      }
+      return res;
+    };
 
     const initialModels = Array.from(
       new Set([
@@ -213,7 +239,7 @@ export class GeminiProvider implements AIProvider {
 
     for (const modelId of initialModels) {
       triedModels.add(modelId);
-      const res = await this.callEndpoint(this.buildUrl(modelId, false), payload, req);
+      const res = await callFastOrCompat(this.buildUrl(modelId, false));
       if (res.ok) {
         this.lastSucceededModel = modelId;
         return res.data;
@@ -222,7 +248,7 @@ export class GeminiProvider implements AIProvider {
 
       // For AQ. keys, also try Vertex AI Express endpoint if AI Studio rejects auth
       if (this.apiKey.startsWith("AQ.") && [400, 401, 403].includes(res.status)) {
-        const vRes = await this.callEndpoint(this.buildUrl(modelId, true), payload, req);
+        const vRes = await callFastOrCompat(this.buildUrl(modelId, true));
         if (vRes.ok) {
           this.lastSucceededModel = modelId;
           return vRes.data;
@@ -240,7 +266,7 @@ export class GeminiProvider implements AIProvider {
     for (const modelId of discovered.slice(0, 3)) {
       if (triedModels.has(modelId)) continue;
       triedModels.add(modelId);
-      const res = await this.callEndpoint(this.buildUrl(modelId, false), payload, req);
+      const res = await callFastOrCompat(this.buildUrl(modelId, false));
       if (res.ok) {
         this.lastSucceededModel = modelId;
         return res.data;
