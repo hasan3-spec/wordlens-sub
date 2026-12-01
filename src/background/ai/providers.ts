@@ -34,7 +34,9 @@ export class GeminiProvider implements AIProvider {
     this.apiKey = options.apiKey.trim();
     this.model = options.model?.trim() || "gemini-2.5-flash";
     this.timeoutMs = options.timeoutMs ?? 8000;
-    this.fetchImpl = options.fetchImpl ?? fetch;
+    this.fetchImpl =
+      options.fetchImpl ??
+      ((input, init) => globalThis.fetch(input, init));
   }
 
   async lookupWord(req: WordLookupRequest): Promise<WordLookupResponse> {
@@ -50,7 +52,8 @@ export class GeminiProvider implements AIProvider {
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
 
     try {
-      const response = await this.fetchImpl(endpoint, {
+      const fetchFn = this.fetchImpl;
+      const response = await fetchFn(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         signal: controller.signal,

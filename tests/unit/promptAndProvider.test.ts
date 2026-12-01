@@ -128,4 +128,47 @@ describe("GeminiProvider", () => {
       }),
     ).rejects.toThrow(/geçersiz/i);
   });
+
+  it("never binds global fetch to the GeminiProvider instance (Firefox WebIDL safety)", async () => {
+    let observedThis: unknown = "unset";
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = function (this: unknown) {
+      observedThis = this;
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      matchedExpression: "truth",
+                      matchedWordIndices: [0],
+                      partOfSpeech: "isim",
+                      contextualMeaningTr: "gerçek",
+                      level: "B1",
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+      } as Response);
+    } as typeof fetch;
+
+    try {
+      const provider = new GeminiProvider({ apiKey: "test-key" });
+      await provider.lookupWord({
+        word: "truth",
+        wordIndex: 0,
+        sentence: "Truth hurts.",
+      });
+      expect(observedThis).toBe(globalThis);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
 });
