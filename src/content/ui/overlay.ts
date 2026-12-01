@@ -308,9 +308,6 @@ export class SubtitleOverlay {
   private readonly root: HTMLDivElement;
   private readonly subtitleBox: HTMLDivElement;
   private readonly autoPauseBtn: HTMLButtonElement;
-  private readonly rewindBtn: HTMLButtonElement;
-  private readonly speedBtn: HTMLButtonElement;
-  private readonly prevCueBtn: HTMLButtonElement;
   private readonly fileInput: HTMLInputElement;
   private readonly popover: WordPopover;
   private readonly playback = new PlaybackController();
@@ -319,14 +316,11 @@ export class SubtitleOverlay {
   private settings: UserSettings;
   private currentCue: SubtitleCue | null = null;
   private prevSentence = "";
-  private playbackSpeeds = [1.0, 0.85, 0.75];
-  private speedIndex = 0;
   private activeLookupSeq = 0;
   private hoverTimer: ReturnType<typeof setTimeout> | null = null;
   private closeTimer: ReturnType<typeof setTimeout> | null = null;
   private isPointerOnPopover = false;
   private isPointerOnWord = false;
-  private isPointerOnSubtitleBox = false;
   private activeInteractionMode: "mouse" | "touch" = "mouse";
   private lastAnchorRect: DOMRect | null = null;
   private destroyed = false;
@@ -353,29 +347,12 @@ export class SubtitleOverlay {
     this.subtitleBox.className = "wl-subtitle-box";
     this.subtitleBox.style.setProperty("--wl-font-size", `${settings.fontSizePx}px`);
 
-    // Instant auto-pause as soon as mouse enters the subtitle box (prevents fast lines slipping away)
-    this.subtitleBox.addEventListener("pointerenter", (e) => {
-      if (e.pointerType !== "mouse") return;
-      this.isPointerOnSubtitleBox = true;
-      this.clearCloseTimer();
-      if (this.settings.enabled && this.settings.autoPause) {
-        this.playback.onLookupOpen(this.deps.getVideo(), true);
-      }
-    });
-
-    this.subtitleBox.addEventListener("pointerleave", (e) => {
-      if (e.pointerType !== "mouse") return;
-      this.isPointerOnSubtitleBox = false;
-      this.scheduleCloseAfterMouseLeave();
-    });
-
     const miniBar = document.createElement("div");
     miniBar.className = "wl-mini-bar";
 
     this.autoPauseBtn = document.createElement("button");
     this.autoPauseBtn.type = "button";
     this.autoPauseBtn.className = "wl-pill-btn";
-    this.autoPauseBtn.dataset.action = "autopause";
     this.updateAutoPauseButton();
     this.autoPauseBtn.addEventListener("pointerdown", (e) => e.stopPropagation());
     this.autoPauseBtn.addEventListener("click", (e) => {
@@ -386,62 +363,6 @@ export class SubtitleOverlay {
       this.deps.onToggleAutoPause(next);
     });
     miniBar.appendChild(this.autoPauseBtn);
-
-    // Quick 3-second rewind for missed fast dialogue
-    this.rewindBtn = document.createElement("button");
-    this.rewindBtn.type = "button";
-    this.rewindBtn.className = "wl-pill-btn";
-    this.rewindBtn.dataset.action = "rewind";
-    this.rewindBtn.textContent = "↺ 3sn";
-    this.rewindBtn.title = "Son cümleyi tekrar dinlemek için 3 saniye geri sar";
-    this.rewindBtn.addEventListener("pointerdown", (e) => e.stopPropagation());
-    this.rewindBtn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      const video = this.deps.getVideo();
-      if (video) {
-        video.currentTime = Math.max(0, video.currentTime - 3);
-      }
-    });
-    miniBar.appendChild(this.rewindBtn);
-
-    // Quick previous sentence recall button
-    this.prevCueBtn = document.createElement("button");
-    this.prevCueBtn.type = "button";
-    this.prevCueBtn.className = "wl-pill-btn";
-    this.prevCueBtn.dataset.action = "prev-cue";
-    this.prevCueBtn.textContent = "‹ Önceki";
-    this.prevCueBtn.title = "Az önce geçen İngilizce satırı geri getir";
-    this.prevCueBtn.style.display = "none";
-    this.prevCueBtn.addEventListener("pointerdown", (e) => e.stopPropagation());
-    this.prevCueBtn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      if (!this.prevSentence) return;
-      const recalled = this.prevSentence;
-      this.playback.onLookupOpen(this.deps.getVideo(), true);
-      this.renderCue({ id: `recalled-${Date.now()}`, text: recalled }, true);
-    });
-    miniBar.appendChild(this.prevCueBtn);
-
-    // Quick playback speed toggle (1.0x -> 0.85x -> 0.75x)
-    this.speedBtn = document.createElement("button");
-    this.speedBtn.type = "button";
-    this.speedBtn.className = "wl-pill-btn";
-    this.speedBtn.dataset.action = "speed";
-    this.speedBtn.textContent = "1.0x";
-    this.speedBtn.title = "Oynatma hızını değiştir (1.0x / 0.85x / 0.75x)";
-    this.speedBtn.addEventListener("pointerdown", (e) => e.stopPropagation());
-    this.speedBtn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      this.speedIndex = (this.speedIndex + 1) % this.playbackSpeeds.length;
-      const rate = this.playbackSpeeds[this.speedIndex];
-      const video = this.deps.getVideo();
-      if (video) {
-        video.playbackRate = rate;
-      }
-      this.speedBtn.textContent = `${rate.toFixed(rate === 1 ? 1 : 2)}x`;
-      this.speedBtn.setAttribute("aria-pressed", String(rate !== 1.0));
-    });
-    miniBar.appendChild(this.speedBtn);
 
     this.fileInput = document.createElement("input");
     this.fileInput.type = "file";
@@ -549,15 +470,14 @@ export class SubtitleOverlay {
    * destroy an actively pinned popover card — the user finishes reading while
    * subtitles continue flowing cleanly underneath!
    */
-  renderCue(cue: SubtitleCue | null, isRecalled = false): void {
+  renderCue(cue: SubtitleCue | null): void {
     if (this.destroyed) return;
     if (!this.host.isConnected) {
       this.mount();
     }
     const sentenceChanged = this.currentCue?.text !== cue?.text;
-    if (!isRecalled && this.currentCue?.text && sentenceChanged) {
+    if (this.currentCue && sentenceChanged) {
       this.prevSentence = this.currentCue.text;
-      this.prevCueBtn.style.display = "";
     }
     this.currentCue = cue;
 
@@ -722,11 +642,7 @@ export class SubtitleOverlay {
     this.clearCloseTimer();
     const delay = this.settings.autoPause ? 220 : 550;
     this.closeTimer = setTimeout(() => {
-      if (
-        !this.isPointerOnPopover &&
-        !this.isPointerOnWord &&
-        !this.isPointerOnSubtitleBox
-      ) {
+      if (!this.isPointerOnPopover && !this.isPointerOnWord) {
         this.closePopover();
       }
     }, delay);
