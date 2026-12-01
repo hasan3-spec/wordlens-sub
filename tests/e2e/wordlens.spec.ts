@@ -214,4 +214,44 @@ We must figure out the mystery before dawn.
     await expect(popover.locator(".wl-pop-word")).toHaveText("give up");
     await expect(popover.locator(".wl-pop-meaning")).toContainText("pes etmek");
   });
+
+  test("fast-speech controls: 3s rewind, playback speed toggle (0.85x/0.75x), and previous line recall", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.goto(fixtureUrl);
+
+    await page.evaluate(() => {
+      const video = document.getElementById("test-video") as HTMLVideoElement;
+      video.currentTime = 10.0;
+      window.__WORDLENS_HARNESS__?.pushCue("I can't put up with this.");
+      window.__WORDLENS_HARNESS__?.pushCue("She was reluctant to leave.");
+    });
+
+    const host = page.locator("#wordlens-sub-host");
+
+    // 1. Rewind 3 seconds
+    await host.locator('[data-action="rewind"]').click();
+    const timeAfterRewind = await page.evaluate(
+      () => (document.getElementById("test-video") as HTMLVideoElement).currentTime,
+    );
+    expect(timeAfterRewind).toBeCloseTo(7.0, 1);
+
+    // 2. Speed cycle 1.0x -> 0.85x -> 0.75x
+    const speedBtn = host.locator('[data-action="speed"]');
+    await expect(speedBtn).toHaveText("1.0x");
+    await speedBtn.click();
+    await expect(speedBtn).toHaveText("0.85x");
+    const rate85 = await page.evaluate(
+      () => (document.getElementById("test-video") as HTMLVideoElement).playbackRate,
+    );
+    expect(rate85).toBeCloseTo(0.85, 2);
+
+    await speedBtn.click();
+    await expect(speedBtn).toHaveText("0.75x");
+
+    // 3. Recall previous line button restores missed subtitle
+    await host.locator('[data-action="prev-cue"]').click();
+    await expect(host.locator('.wl-word[data-word="put"]')).toBeVisible();
+  });
 });
