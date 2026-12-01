@@ -5,7 +5,8 @@
   "description": "İngilizce altyazı akarken fareyle üzerine geldiğiniz veya dokunduğunuz kelimenin cümle içi Türkçe anlamını gösterir.",
   "permissions": ["storage"],
   "host_permissions": [
-    "https://generativelanguage.googleapis.com/*"
+    "https://generativelanguage.googleapis.com/*",
+    "https://aiplatform.googleapis.com/*"
   ],
   "action": {
     "default_popup": "popup.html",

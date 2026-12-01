@@ -171,4 +171,48 @@ describe("GeminiProvider", () => {
       globalThis.fetch = originalFetch;
     }
   });
+
+  it("automatically routes AQ. keys to Vertex AI Express Mode endpoint", async () => {
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        candidates: [
+          {
+            content: {
+              parts: [
+                {
+                  text: JSON.stringify({
+                    matchedExpression: "reluctant",
+                    matchedWordIndices: [2],
+                    partOfSpeech: "sıfat",
+                    contextualMeaningTr: "isteksiz",
+                    level: "B2",
+                  }),
+                },
+              ],
+            },
+          },
+        ],
+      }),
+    });
+
+    const provider = new GeminiProvider({
+      apiKey: "AQ.Ab8RN6ExampleKey",
+      model: "gemini-2.5-flash",
+      fetchImpl: mockFetch as unknown as typeof fetch,
+    });
+
+    const res = await provider.lookupWord({
+      word: "reluctant",
+      wordIndex: 2,
+      sentence: "She was reluctant to leave.",
+    });
+
+    const calledUrl = String(mockFetch.mock.calls[0][0]);
+    expect(calledUrl).toContain(
+      "https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent",
+    );
+    expect(res.contextualMeaningTr).toBe("isteksiz");
+  });
 });
